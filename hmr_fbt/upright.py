@@ -394,20 +394,24 @@ class FloorClipFixer:
         fade = float(np.clip((self.max_shift_m - abs(missing)) / (0.5 * self.max_shift_m), 0.0, 1.0))
         self.shift = missing * fade
 
+        # Scale minimum hip/knee clearance from the user's own learned standing height (no extra calibration needed)
+        hip_min_y = float(self.floor_y + 0.11 * self.stand_h)
+        knee_min_y = float(self.floor_y + 0.05 * self.stand_h)
+
         # Shift upper body (hips slightly less than head so torso lean doesn't push hips too low)
         for key, mult in (("head", 1.0), ("chest", 1.0), ("left_elbow", 1.0), ("right_elbow", 1.0), ("hips", 0.9)):
             if key in out:
                 p = np.array(out[key], np.float32)
                 p[1] -= self.shift * mult
                 if key == "hips":
-                    p[1] = max(p[1], float(self.floor_y + 0.18))
+                    p[1] = max(p[1], hip_min_y)
                 out[key] = p
 
-        # Clamp knees above floor_y + 0.08 m without pulling them down into the hips
+        # Clamp knees above knee_min_y without pulling them down into the hips
         for kkey in ("left_knee", "right_knee"):
-            if kkey in out and float(out[kkey][1]) < self.floor_y + 0.08:
+            if kkey in out and float(out[kkey][1]) < knee_min_y:
                 kp = np.array(out[kkey], np.float32)
-                kp[1] = float(self.floor_y + 0.08)
+                kp[1] = knee_min_y
                 out[kkey] = kp
 
         # SlimeVR-style Floor Clip: constant floor_y clamp (never shifts feet up during crouches)
