@@ -372,27 +372,27 @@ class FloorClipFixer:
             return trackers
 
         out = dict(trackers)
-        anchor_y = self._anchor_y(out)
+        cam_h_ref = self._cam_h_smooth if self._cam_h_smooth is not None else self._cam_height_and_floor(out)[0]
+        cam_drop = self.stand_h - cam_h_ref
 
-        # Compute exact downward shift needed for upper body without subtracting noisy 15 fps cam_h:
-        # target_anchor_y is placed at the real HMD height above floor_y.
-        shift = 0.0
+        # Prefer real SteamVR HMD height (0 ms latency); fall back to VRChat Upright
+        missing = 0.0
         if hmd_y is not None and self.stand_hmd_y is not None:
-            target_anchor_y = self.floor_y + self.stand_h - (self.stand_hmd_y - hmd_y)
-            shift = anchor_y - target_anchor_y
+            hmd_drop = self.stand_hmd_y - hmd_y
+            missing = hmd_drop - cam_drop
         elif upright is not None and self.stand_u:
-            target_anchor_y = self.floor_y + (upright / self.stand_u) * self.stand_h
-            shift = anchor_y - target_anchor_y
+            vrc_drop = (self.stand_u - upright) / self.stand_u * self.stand_h
+            missing = vrc_drop - cam_drop
 
         # Deadband small head-tilt shifts (looking up/down moves HMD ~2-4 cm without crouching)
         dead = 0.04
-        if abs(shift) <= dead:
-            shift = 0.0
+        if abs(missing) <= dead:
+            missing = 0.0
         else:
-            shift = math.copysign(abs(shift) - dead, shift)
+            missing = math.copysign(abs(missing) - dead, missing)
 
-        fade = float(np.clip((self.max_shift_m - abs(shift)) / (0.5 * self.max_shift_m), 0.0, 1.0))
-        self.shift = shift * fade
+        fade = float(np.clip((self.max_shift_m - abs(missing)) / (0.5 * self.max_shift_m), 0.0, 1.0))
+        self.shift = missing * fade
 
         # Shift upper body (hips slightly less than head so torso lean doesn't push hips too low)
         for key, mult in (("head", 1.0), ("chest", 1.0), ("left_elbow", 1.0), ("right_elbow", 1.0), ("hips", 0.9)):
