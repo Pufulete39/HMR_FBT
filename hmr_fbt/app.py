@@ -17,7 +17,7 @@ from . import APP_VERSION, ROOT_DIR
 from .camera import CameraGrabber, open_camera
 from .depth import DepthSmoother, distance_report, measure_distance
 from .footlock import FootLock
-from .upright import HeadLead, UprightListener
+from .upright import FloorClipFixer, HeadLead, SteamVRHmdReader, UprightListener
 from .runtime import ensure_migraphx_cache, ensure_ort_runtime, ensure_trt_cache, resolve_device_id
 from .osc import VRChatOSCStreamer
 from .steamvr import SteamVRStreamer
@@ -52,6 +52,8 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         self._calib_capture = None        # a CalibrationCapture while a calibration runs, read by the worker thread
         self._calib_mode = "stand"
         self._calib_last_msg = None
+        self._upsample_cal = None
+        self._upsample_cal_last_msg = None
         self._osc_streamer = None
         self._cached_hmr = None
         self._cached_hmr_key = None
@@ -397,9 +399,11 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         "mirror", "ovl_hide_camera", "ovl_skeleton", "ovl_filtered_skeleton", "ovl_3d_skeleton", "ovl_boxes", "ovl_timings",
         "steamvr_output", "vrc_pitch", "vrc_roll", "vrc_yaw", "vrc_scale", "vrc_leg_scale",
         "vrc_knee_straighten", "vrc_off_x", "vrc_off_y", "vrc_off_z", "vrc_real_height", "calib_forgiving",
-        "vrc_head", "vrc_head_rot", "vrc_hips", "vrc_feet", "vrc_foot_rot", "vrc_depth_smooth", "vrc_depth_fit", "vrc_foot_lock", "vrc_head_lead",
+        "vrc_head", "vrc_head_rot", "vrc_hips", "vrc_feet", "vrc_foot_rot", "vrc_depth_smooth", "vrc_depth_fit", "vrc_foot_lock", "vrc_head_lead", "vrc_floor_clip_steamvr",
         "vrc_knees", "vrc_chest", "vrc_elbows",
         "vrc_low_latency", "vrc_cam_drain", "vrc_high_prio", "vrc_target_fps", "vrc_lead_ms", "vrc_accel_strength",
+        "vrc_upsample", "vrc_upsample_hz", "vrc_upsample_horizon_ms", "vrc_upsample_cutoff",
+        "vrc_upsample_slope", "vrc_upsample_blend_hz", "vrc_upsample_deadzone",
     )
 
     # Settings the worker thread reads each frame, as a plain snapshot so it never touches Tk variables.
@@ -407,14 +411,16 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         **dict.fromkeys((
             "mirror", "ovl_hide_camera", "ovl_skeleton", "ovl_filtered_skeleton", "ovl_boxes", "ovl_timings", "steamvr_output",
             "vrc_head", "vrc_head_rot", "vrc_hips", "vrc_feet", "vrc_foot_rot", "vrc_knees", "vrc_chest",
-            "vrc_elbows", "vrc_low_latency", "vrc_cam_drain", "vrc_log_trackers", "vrc_depth_smooth", "vrc_depth_fit", "vrc_foot_lock", "vrc_head_lead",
+            "vrc_elbows", "vrc_low_latency", "vrc_cam_drain", "vrc_log_trackers", "vrc_depth_smooth", "vrc_depth_fit",
+            "vrc_foot_lock", "vrc_head_lead", "vrc_floor_clip_steamvr", "vrc_upsample",
         ), bool),
         **dict.fromkeys((
             "pose_filter_strength", "vrc_pitch", "vrc_roll", "vrc_yaw", "vrc_scale", "vrc_leg_scale",
             "vrc_knee_straighten", "vrc_off_x", "vrc_off_y", "vrc_off_z", "vrc_deadzone_px", "vrc_lead_ms",
-            "vrc_accel_strength",
+            "vrc_accel_strength", "vrc_upsample_horizon_ms", "vrc_upsample_cutoff",
+            "vrc_upsample_slope", "vrc_upsample_blend_hz", "vrc_upsample_deadzone",
         ), float),
-        "camera": int, "vrc_target_fps": int, "pose_filter": str, "focal": str,
+        "camera": int, "vrc_target_fps": int, "vrc_upsample_hz": int, "pose_filter": str, "focal": str,
         "vrc_real_height": lambda text: parse_number(text) if text.strip() else None,
     }
 
@@ -569,7 +575,35 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
 
     def _cancel_calibration(self) -> None:
         self._calib_capture = None
+        if self._upsample_cal is not None:
+            self._cancel_upsample_cal()
+            return
         self._calib_say("Calibration cancelled", "error")
+
+    def _toggle_upsample_cal(self) -> None:
+        if self._upsample_cal is not None:
+            self._cancel_upsample_cal()
+            return
+        if self.process is None:
+            self._upsample_status_var.set("Start tracking first, then auto-calibrate")
+            self._calib_say("Start tracking first, then auto-calibrate upsampling", "error")
+            return
+        from .interp import UpsampleCalibrator
+        self._upsample_cal_last_msg = None
+        self._upsample_cal = UpsampleCalibrator()
+        self._upsample_cal_btn.configure(text="Cancel auto-calibration")
+        msg = "Hold still (3s) — measuring camera noise..."
+        self._upsample_status_var.set(msg)
+        self._calib_say(msg, "active")
+
+    def _cancel_upsample_cal(self) -> None:
+        self._upsample_cal = None
+        self._upsample_cal_last_msg = None
+        if hasattr(self, "_upsample_cal_btn"):
+            self._upsample_cal_btn.configure(text="Auto-calibrate upsampling (10 s)")
+        if hasattr(self, "_upsample_status_var"):
+            self._upsample_status_var.set("Auto-calibration cancelled")
+        self._calib_say("Upsampling auto-calibration cancelled", "error")
 
     def _calib_say(self, text: str, kind: str = "active") -> None:
         """Show a calibration prompt in the banner and the status bar. kind: active (waiting or capturing), done or error."""
@@ -860,7 +894,21 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
             frame_i = 0
             depth = DepthSmoother()
             foot_lock = FootLock()
-            head_lead, upright = HeadLead(), None
+            head_lead, head_lead_lock = HeadLead(), threading.Lock()
+            floor_clip = FloorClipFixer()
+            hmd_reader = SteamVRHmdReader()
+            sender_wake = threading.Event()
+            upright_box: list[UprightListener | None] = [None]
+            pub_lock = threading.Lock()
+            pub_state = {"seq": 0, "trackers": None, "focal_px": 1081.37}
+            sender_stop = threading.Event()
+            sender_thread = threading.Thread(
+                target=self._sender_loop,
+                args=(rt, pub_lock, pub_state, sender_wake, sender_stop, head_lead, floor_clip, hmd_reader, head_lead_lock, upright_box),
+                name="tracker-sender",
+                daemon=True,
+            )
+            sender_thread.start()
             last_frame_ts = time.perf_counter()
             try:
                 while not self.stop_event.is_set():
@@ -966,56 +1014,62 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                             vertices_local=person.vertices_local,
                             cam_trans=body_trans,
                         )
-                        if rt.vrc_head_lead:
-                            if upright is None:
-                                upright = UprightListener()
-                                if upright.error:
-                                    print(upright.error)
-                            trackers = head_lead(trackers, upright.latest(), now_ts)
-                        elif upright is not None:
-                            upright.close()
-                            upright, head_lead = None, HeadLead()
                         if rt.vrc_foot_lock:
                             trackers = foot_lock(trackers, now_ts)
-                        try:
-                            base_mode = "steamvr" if rt.steamvr_output else "osc"
-                            if self._streamer_mode != base_mode:
-                                if self._osc_streamer is not None and hasattr(self._osc_streamer, "close"):
-                                    self._osc_streamer.close()
-                                self._osc_streamer, self._streamer_mode = None, base_mode
-                            if self._osc_streamer is None:
-                                self._osc_streamer = self._connect_steamvr() if base_mode == "steamvr" else VRChatOSCStreamer()
-                            self._osc_streamer.send(
-                                trackers,
-                                head=rt.vrc_head,
-                                head_rot=rt.vrc_head_rot,
-                                hips=rt.vrc_hips,
-                                feet=rt.vrc_feet,
-                                foot_rot=rt.vrc_foot_rot,
-                                knees=rt.vrc_knees,
-                                chest=rt.vrc_chest,
-                                elbows=rt.vrc_elbows,
-                                lead_ms=rt.vrc_lead_ms,
-                                accel_strength=rt.vrc_accel_strength,
-                                timestamp=now_ts,
-                                offsets={k: tuple(v) for k, v in self._vrc_offsets.items()},
-                                deadzone_px=rt.vrc_deadzone_px,
-                                focal_px=float(getattr(person, "focal_length", 1081.37)),
-                                log=rt.vrc_log_trackers,
-                            )
-                            self._osc_error = None
-                        except Exception as e:
-                            if str(e) != self._osc_error:
-                                self._osc_error = str(e)
-                                print(f"Tracker output failed: {e}")
-                                if self._streamer_mode and self._streamer_mode.startswith("steamvr"):
-                                    streamer = self._osc_streamer
-                                    target = getattr(streamer, "target", streamer)
-                                    if streamer is None or getattr(target, "connected", True) is False:
-                                        # Not constructed yet, or the pipe dropped: rebuild on the next frame.
-                                        if streamer is not None:
-                                            streamer.close()
-                                        self._osc_streamer, self._streamer_mode = None, None
+                        if rt.vrc_head_lead:
+                            if upright_box[0] is None:
+                                listener = UprightListener(notify_event=sender_wake)
+                                if listener.error:
+                                    print(listener.error)
+                                upright_box[0] = listener
+                            u_val = upright_box[0].latest()
+                            hmd_pos = hmd_reader.read_hmd_pos() if rt.vrc_floor_clip_steamvr else None
+                            hmd_y = hmd_pos[1] if hmd_pos is not None else None
+                            with head_lead_lock:
+                                floor_clip.observe(trackers, hmd_y, u_val, now_ts)
+                                head_lead.observe(trackers, u_val, now_ts)
+                        elif upright_box[0] is not None:
+                            upright_box[0].close()
+                            upright_box[0] = None
+                            hmd_reader.close()
+                            with head_lead_lock:
+                                head_lead.reset()
+                                floor_clip.reset()
+
+                        up_cal = self._upsample_cal
+                        if up_cal is not None:
+                            u_state, u_msg = up_cal.update(trackers, time.perf_counter())
+                            if u_state != "done":
+                                if u_msg != self._upsample_cal_last_msg:
+                                    self._upsample_cal_last_msg = u_msg
+                                    self.after(0, lambda m=u_msg: (
+                                        self._upsample_status_var.set(m),
+                                        self._calib_say(m, "active"),
+                                    ))
+                            elif self._upsample_cal is up_cal:
+                                tuned = up_cal.compute()
+                                self._upsample_cal = None
+                                self._upsample_cal_last_msg = None
+
+                                def _apply_upsample_cal(cfg=tuned):
+                                    self.vrc_upsample_horizon_ms.set(cfg["horizon_ms"])
+                                    self.vrc_upsample_cutoff.set(cfg["min_cutoff_hz"])
+                                    self.vrc_upsample_slope.set(cfg["speed_slope"])
+                                    self.vrc_upsample_blend_hz.set(cfg["blend_hz"])
+                                    self.vrc_upsample_deadzone.set(cfg["vel_deadzone"])
+                                    self.vrc_upsample.set(True)
+                                    self._upsample_cal_btn.configure(text="Auto-calibrate upsampling (10 s)")
+                                    done_msg = f"Tuned ({cfg['cam_fps']:.1f} fps, {cfg['noise_mm']:.1f} mm noise) — enabled"
+                                    self._upsample_status_var.set(done_msg)
+                                    self._calib_say(done_msg, "done")
+
+                                self.after(0, _apply_upsample_cal)
+
+                        with pub_lock:
+                            pub_state["seq"] += 1
+                            pub_state["trackers"] = trackers
+                            pub_state["focal_px"] = float(getattr(person, "focal_length", 1081.37))
+                        sender_wake.set()
 
                     self._record_stats(result)
                     preview_stride = 4 if rt.vrc_low_latency else 1
@@ -1031,6 +1085,9 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                         if rem > 0.001:
                             time.sleep(rem)
             finally:
+                sender_stop.set()
+                sender_wake.set()
+                sender_thread.join(timeout=1.0)
                 grabber.stop()
                 if self._osc_streamer is not None and hasattr(self._osc_streamer, "close"):
                     try:
@@ -1038,8 +1095,11 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                     except OSError:
                         pass
                 self._osc_streamer, self._streamer_mode = None, None
-                if upright is not None:
-                    upright.close()
+                if upright_box[0] is not None:
+                    upright_box[0].close()
+                    upright_box[0] = None
+                hmd_reader.close()
+                self.after(0, lambda: self._upsample_status_var.set("Sender: idle") if hasattr(self, "_upsample_status_var") else None)
         except Exception as e:
             self.after(0, lambda e=e: self._fail(str(e)))
         finally:
@@ -1050,6 +1110,159 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                     self.process.close()
             pipeline.close()
             self.after(0, self._stopped)
+
+    def _sender_loop(
+        self, rt, pub_lock, pub_state, sender_wake: threading.Event,
+        sender_stop: threading.Event, head_lead, floor_clip, hmd_reader, head_lead_lock, upright_box,
+    ) -> None:
+        """Dedicated sender thread: runs upsampling and/or floor-clipping correction at VRC/SteamVR/output rate."""
+        from .interp import TrackerUpsampler
+        from .osc import VRChatOSCStreamer
+
+        upsampler = TrackerUpsampler()
+        last_seq = 0
+        last_u_seq = 0
+        meas_trackers = None
+        focal_px = 1081.37
+        next_tick = time.perf_counter()
+        send_times: list[float] = []
+        last_status_t = 0.0
+
+        while not sender_stop.is_set() and not self.stop_event.is_set():
+            with pub_lock:
+                seq = pub_state["seq"]
+                if seq != last_seq:
+                    meas_trackers = pub_state["trackers"]
+                    focal_px = pub_state["focal_px"]
+
+            new_cam = seq != last_seq
+            if new_cam and meas_trackers is not None:
+                last_seq = seq
+                if rt.vrc_upsample:
+                    upsampler.update(meas_trackers, time.perf_counter())
+
+            if not rt.vrc_upsample:
+                upsampler.reset()
+
+            if meas_trackers is None:
+                sender_wake.wait(0.05)
+                sender_wake.clear()
+                next_tick = time.perf_counter()
+                continue
+
+            listener = upright_box[0]
+            u_latest = listener.latest() if (rt.vrc_head_lead and listener is not None) else None
+            vrc_rate = listener.rate_hz() if (rt.vrc_head_lead and listener is not None) else None
+            hmd_pos = hmd_reader.read_hmd_pos() if (rt.vrc_head_lead and rt.vrc_floor_clip_steamvr) else None
+            hmd_y = hmd_pos[1] if hmd_pos is not None else None
+            u_seq = listener.seq if listener is not None else 0
+            new_u = u_seq != last_u_seq
+
+            # Determine pacing:
+            # 1) Upsampling on -> max(upsample_hz, vrc_rate) when VRC head-height is active (0 = match VRC / 90 Hz fallback)
+            # 2) Upsampling off + Fix floor clipping on -> VRC OSC rate (or 90 Hz when SteamVR HMD is active)
+            # 3) Otherwise -> 1 send per camera frame (original behavior)
+            if rt.vrc_upsample:
+                upsampler.configure(
+                    horizon_ms=rt.vrc_upsample_horizon_ms,
+                    min_cutoff_hz=rt.vrc_upsample_cutoff,
+                    speed_slope=rt.vrc_upsample_slope,
+                    blend_hz=rt.vrc_upsample_blend_hz,
+                    vel_deadzone=rt.vrc_upsample_deadzone,
+                )
+                base_hz = float(rt.vrc_upsample_hz) if rt.vrc_upsample_hz > 0 else (vrc_rate if vrc_rate is not None else 90.0)
+                target_hz = max(base_hz, vrc_rate) if vrc_rate is not None else base_hz
+                target_hz = max(15.0, min(240.0, target_hz))
+                out_trackers = upsampler.sample(time.perf_counter())
+                if out_trackers is None:
+                    out_trackers = meas_trackers
+                mode_label = f"Upsampling {target_hz:.0f} Hz"
+            elif rt.vrc_head_lead and (vrc_rate is not None or hmd_y is not None):
+                target_hz = vrc_rate if vrc_rate is not None else 90.0
+                out_trackers = meas_trackers
+                fc_tag = "SteamVR" if (rt.vrc_floor_clip_steamvr and hmd_y is not None) else "VRC"
+                mode_label = f"Floor clip ({fc_tag}) {target_hz:.0f} Hz"
+            else:
+                if not new_cam and not new_u:
+                    sender_wake.wait(0.05)
+                    sender_wake.clear()
+                    next_tick = time.perf_counter()
+                    continue
+                target_hz = 0.0
+                out_trackers = meas_trackers
+                mode_label = "Camera rate"
+
+            last_u_seq = u_seq
+            if rt.vrc_head_lead:
+                with head_lead_lock:
+                    if rt.vrc_floor_clip_steamvr:
+                        out_trackers = floor_clip.apply(out_trackers, hmd_y, u_latest)
+                    elif listener is not None:
+                        out_trackers = head_lead.apply(out_trackers, u_latest)
+
+            try:
+                base_mode = "steamvr" if rt.steamvr_output else "osc"
+                if self._streamer_mode != base_mode:
+                    if self._osc_streamer is not None and hasattr(self._osc_streamer, "close"):
+                        self._osc_streamer.close()
+                    self._osc_streamer, self._streamer_mode = None, base_mode
+                if self._osc_streamer is None:
+                    self._osc_streamer = self._connect_steamvr() if base_mode == "steamvr" else VRChatOSCStreamer()
+                self._osc_streamer.send(
+                    out_trackers,
+                    head=rt.vrc_head,
+                    head_rot=rt.vrc_head_rot,
+                    hips=rt.vrc_hips,
+                    feet=rt.vrc_feet,
+                    foot_rot=rt.vrc_foot_rot,
+                    knees=rt.vrc_knees,
+                    chest=rt.vrc_chest,
+                    elbows=rt.vrc_elbows,
+                    lead_ms=rt.vrc_lead_ms,
+                    accel_strength=rt.vrc_accel_strength,
+                    timestamp=time.time(),
+                    offsets={k: tuple(v) for k, v in self._vrc_offsets.items()},
+                    deadzone_px=rt.vrc_deadzone_px,
+                    focal_px=focal_px,
+                    log=rt.vrc_log_trackers,
+                )
+                self._osc_error = None
+            except Exception as e:
+                if str(e) != self._osc_error:
+                    self._osc_error = str(e)
+                    print(f"Tracker output failed: {e}")
+                    if self._streamer_mode and self._streamer_mode.startswith("steamvr"):
+                        streamer = self._osc_streamer
+                        target = getattr(streamer, "target", streamer)
+                        if streamer is None or getattr(target, "connected", True) is False:
+                            if streamer is not None:
+                                streamer.close()
+                            self._osc_streamer, self._streamer_mode = None, None
+
+            now_p = time.perf_counter()
+            send_times.append(now_p)
+            cutoff_t = now_p - 1.5
+            while send_times and send_times[0] < cutoff_t:
+                send_times.pop(0)
+            if now_p - last_status_t >= 0.5 and self._upsample_cal is None:
+                last_status_t = now_p
+                real_hz = len(send_times) / 1.5
+                vrc_txt = f", VRC OSC: {vrc_rate:.0f} Hz" if vrc_rate is not None else ""
+                txt = f"{mode_label} (sending {real_hz:.0f} Hz{vrc_txt})"
+                self.after(0, lambda t=txt: self._upsample_status_var.set(t) if hasattr(self, "_upsample_status_var") else None)
+
+            if target_hz > 0.0:
+                period = 1.0 / target_hz
+                next_tick += period
+                if now_p - next_tick > 0.25:
+                    next_tick = now_p + period
+                wait_s = next_tick - time.perf_counter()
+                if wait_s > 0.0005:
+                    # Wake early if a new camera frame or VRC Upright arrives? Only in event-driven mode;
+                    # in paced mode sleep steadily to keep exact output cadence.
+                    time.sleep(wait_s)
+            else:
+                sender_wake.clear()
 
     def _record_stats(self, result) -> None:
         now = time.perf_counter()
@@ -1076,6 +1289,8 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
     def _stopped(self) -> None:
         if self._calib_capture is not None:
             self._cancel_calibration()
+        if self._upsample_cal is not None:
+            self._cancel_upsample_cal()
         self.process = None
         self._starting = False
         if self.stop_event.is_set():

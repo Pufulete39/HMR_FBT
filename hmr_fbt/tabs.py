@@ -697,9 +697,26 @@ class TabsMixin:
         )
         self.vrc_head_lead = tk.BooleanVar(value=True)
         f.check(
-            "Follow VRChat head height", self.vrc_head_lead,
-            tip="Moves the upper body with your real head height from VRChat (OSC output on port 9001), so crouching and standing up don't wait for the camera. Learns your standing height after a second of standing.",
+            "Fix floor clipping", self.vrc_head_lead,
+            tip="Prevents feet from sinking below the floor and eliminates crouch/stand-up lag using SteamVR HMD height + SlimeVR-style floor clamping (or Legacy VRChat OSC mode).",
         )
+        self.vrc_floor_clip_steamvr = tk.BooleanVar(value=True)
+        fc_row = f.switch(
+            "Floor clipping mode", "Legacy", "SteamVR", self.vrc_floor_clip_steamvr,
+            tip="SteamVR (default): anchors to real SteamVR HMD height (0 ms latency) + clamps feet to floor, falling back to VRChat OSC if SteamVR is closed. Legacy: uses VRChat OSC Upright only.",
+        )
+        fc_lbl = parent.grid_slaves(row=f.row - 1, column=0)[0]
+
+        def _sync_fc_mode(*_):
+            if self.vrc_head_lead.get():
+                fc_row.grid()
+                fc_lbl.grid()
+            else:
+                fc_row.grid_remove()
+                fc_lbl.grid_remove()
+
+        self.vrc_head_lead.trace_add("write", _sync_fc_mode)
+        _sync_fc_mode()
 
         f.section("Calibration")
         self.calib_forgiving = tk.BooleanVar(value=False)
@@ -707,6 +724,54 @@ class TabsMixin:
             "Forgiving calibration", self.calib_forgiving,
             tip="Turn on if calibration keeps restarting in dim light or with a weak camera. Allows more movement while holding the pose and captures for longer.",
         )
+
+        f.section("Zero-latency upsampling")
+        self.vrc_upsample = tk.BooleanVar(value=False)
+        f.check(
+            "Upsample trackers to high rate", self.vrc_upsample,
+            tip="Smoothly upsamples camera-rate poses (e.g. 15-30 fps) to headset rate (60-240 Hz) using speed-adaptive state estimation and zero-lag projective error decay.",
+        )
+        self.vrc_upsample_hz = tk.IntVar(value=90)
+        f.slider(
+            "Upsample FPS (0 = match VRC)", self.vrc_upsample_hz, 0, 240, 5, unit="fps", fmt="{:d}",
+            tip="Target FPS when upsampling. 0 matches VRChat's incoming OSC rate (90 fps fallback). When Follow VRChat head height is also on, the higher of the two rates is used.",
+        )
+        self.vrc_upsample_horizon_ms = tk.DoubleVar(value=45.0)
+        f.slider(
+            "Prediction horizon", self.vrc_upsample_horizon_ms, 0.0, 100.0, 5.0, unit="ms", fmt="{:.0f}",
+            tip="Max time ahead of the last camera frame that velocity projects. Smoothly coasts to a stop if a frame is late.",
+        )
+        self.vrc_upsample_cutoff = tk.DoubleVar(value=2.0)
+        f.slider(
+            "Stationary smoothing", self.vrc_upsample_cutoff, 0.5, 8.0, 0.25, unit="Hz", fmt="{:.2f}",
+            tip="Cutoff frequency when standing still. Lower = steadier still limbs; higher = faster micro-movement response.",
+        )
+        self.vrc_upsample_slope = tk.DoubleVar(value=2.5)
+        f.slider(
+            "Motion responsiveness", self.vrc_upsample_slope, 0.5, 6.0, 0.25, fmt="{:.2f}",
+            tip="How fast smoothing opens up during kicks and dances so rapid motion stays lag-free.",
+        )
+        self.vrc_upsample_blend_hz = tk.DoubleVar(value=10.0)
+        f.slider(
+            "Frame blend speed", self.vrc_upsample_blend_hz, 3.0, 24.0, 0.5, unit="Hz", fmt="{:.1f}",
+            tip="How fast frame-to-frame corrections decay into the predicted path. Lower = silkier; higher = snappier.",
+        )
+        self.vrc_upsample_deadzone = tk.DoubleVar(value=0.06)
+        f.slider(
+            "Stillness deadzone", self.vrc_upsample_deadzone, 0.0, 0.20, 0.01, unit="m/s", fmt="{:.2f}",
+            tip="Speed below which velocity projection is suppressed so camera jitter is never projected while standing still.",
+        )
+
+        self._upsample_cal_btn = f.button(
+            "Auto-calibrate upsampling (10 s)", self._toggle_upsample_cal, pady=SP_XS,
+            tip="Measures your camera frame rate, stationary noise floor, and movement speed over 10 seconds, then tunes the upsampling sliders automatically.",
+        )
+        self._upsample_status_var = tk.StringVar(value="Sender: idle")
+        tk.Label(
+            parent, textvariable=self._upsample_status_var,
+            bg=SURFACE, fg=MUTED, font=FONT_CAPTION, anchor="w", justify="left", wraplength=320,
+        ).grid(row=f.row, column=0, sticky="ew", padx=PAD, pady=(0, SP_XS))
+        f.row += 1
 
         f.section("Diagnostics")
         self.vrc_log_trackers = tk.BooleanVar(value=False)

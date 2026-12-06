@@ -95,12 +95,14 @@ class _AdaptiveKalman:
         self.t = t
         x_p = self.x + self.v * dt
         innov = _wrap(z64 - x_p) if self.angles else (z64 - x_p)
-        thresh = 0.015 if self.angles else 0.020
-        motion = np.clip((np.abs(innov) - thresh) / 0.05, 0.0, 1.0)
+        thresh = 0.020 if self.angles else 0.015
+        motion = np.clip((np.abs(innov) - thresh) / 0.045, 0.0, 1.0)
         # Dampen predicted velocity when near rest so single-frame noise spikes cannot ring/overshoot
-        v_p = self.v * (0.60 + 0.40 * motion)
+        v_p = self.v * (0.75 + 0.25 * motion)
         x_p = self.x + v_p * dt
-        q = self.q_still + (self.q_move - self.q_still) * (motion ** 2)
+        innov = _wrap(z64 - x_p) if self.angles else (z64 - x_p)
+        q_hi = max(self.q_move, 2.0 if self.angles else 1.2)
+        q = self.q_still + (q_hi - self.q_still) * (motion ** 2)
         p00 = self.p00 + 2 * dt * self.p01 + (dt ** 2) * self.p11 + q * (dt ** 2)
         p01 = self.p01 + dt * self.p11 + q * dt
         p11 = self.p11 + q
