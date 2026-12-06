@@ -388,8 +388,8 @@ class FloorClipFixer:
             return trackers
 
         out = dict(trackers)
-        cam_h_ref = self._cam_h_smooth if self._cam_h_smooth is not None else self._cam_height_and_floor(out)[0]
-        cam_drop = self.stand_h - cam_h_ref
+        cam_h = self._cam_height_and_floor(out)[0]
+        cam_drop = self.stand_h - cam_h
 
         # Prefer real SteamVR HMD height (0 ms latency); fall back to VRChat Upright
         missing = 0.0
@@ -400,41 +400,18 @@ class FloorClipFixer:
             vrc_drop = (self.stand_u - upright) / self.stand_u * self.stand_h
             missing = vrc_drop - cam_drop
 
-        # Deadband small head-tilt shifts (looking up/down moves HMD ~2-4 cm without crouching)
-        dead = 0.04
-        if abs(missing) <= dead:
-            missing = 0.0
-        else:
-            missing = math.copysign(abs(missing) - dead, missing)
-
         fade = float(np.clip((self.max_shift_m - abs(missing)) / (0.5 * self.max_shift_m), 0.0, 1.0))
         self.shift = missing * fade
 
-        # Scale minimum hip/knee clearance from the user's own learned standing height
-        # (uses 10s squat calibration values once calibrated; otherwise defaults)
-        hip_rel = self.cal_hip_min_rel if self.cal_active else 0.11
-        knee_rel = self.cal_knee_min_rel if self.cal_active else 0.05
-        hip_follow = self.cal_hip_follow if self.cal_active else 0.90
-        hip_min_y = float(self.floor_y + hip_rel * self.stand_h)
-        knee_min_y = float(self.floor_y + knee_rel * self.stand_h)
-
-        # Shift upper body
-        for key, mult in (("head", 1.0), ("chest", 1.0), ("left_elbow", 1.0), ("right_elbow", 1.0), ("hips", hip_follow)):
+        hip_follow = self.cal_hip_follow if self.cal_active else 1.0
+        for key, follow in _FOLLOW.items():
             if key in out:
+                mult = hip_follow if key == "hips" else follow
                 p = np.array(out[key], np.float32)
                 p[1] -= self.shift * mult
-                if key == "hips":
-                    p[1] = max(p[1], hip_min_y)
                 out[key] = p
 
-        # Clamp knees above knee_min_y without pulling them down into the hips
-        for kkey in ("left_knee", "right_knee"):
-            if kkey in out and float(out[kkey][1]) < knee_min_y:
-                kp = np.array(out[kkey], np.float32)
-                kp[1] = knee_min_y
-                out[kkey] = kp
-
-        # SlimeVR-style Floor Clip: constant floor_y clamp (never shifts feet up during crouches)
+        # SlimeVR-style Floor Clip: constant floor_y clamp on feet
         foot_floor = float(self.floor_y)
         for fkey in ("left_foot", "right_foot"):
             if fkey in out and float(out[fkey][1]) < foot_floor:
