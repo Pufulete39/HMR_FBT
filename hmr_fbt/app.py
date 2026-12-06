@@ -54,6 +54,8 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         self._calib_last_msg = None
         self._upsample_cal = None
         self._upsample_cal_last_msg = None
+        self._fc_cal = None
+        self._fc_cal_last_msg = None
         self._osc_streamer = None
         self._cached_hmr = None
         self._cached_hmr_key = None
@@ -399,7 +401,9 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         "mirror", "ovl_hide_camera", "ovl_skeleton", "ovl_filtered_skeleton", "ovl_3d_skeleton", "ovl_boxes", "ovl_timings",
         "steamvr_output", "vrc_pitch", "vrc_roll", "vrc_yaw", "vrc_scale", "vrc_leg_scale",
         "vrc_knee_straighten", "vrc_off_x", "vrc_off_y", "vrc_off_z", "vrc_real_height", "calib_forgiving",
-        "vrc_head", "vrc_head_rot", "vrc_hips", "vrc_feet", "vrc_foot_rot", "vrc_depth_smooth", "vrc_depth_fit", "vrc_foot_lock", "vrc_head_lead", "vrc_floor_clip_steamvr",
+        "vrc_head", "vrc_head_rot", "vrc_hips", "vrc_feet", "vrc_foot_rot", "vrc_depth_smooth", "vrc_depth_fit",
+        "vrc_foot_lock", "vrc_head_lead", "vrc_floor_clip_steamvr",
+        "vrc_fc_cal_active", "vrc_fc_hip_follow", "vrc_fc_hip_min_rel", "vrc_fc_knee_min_rel", "vrc_fc_smooth_tau",
         "vrc_knees", "vrc_chest", "vrc_elbows",
         "vrc_low_latency", "vrc_cam_drain", "vrc_high_prio", "vrc_target_fps", "vrc_lead_ms", "vrc_accel_strength",
         "vrc_upsample", "vrc_upsample_hz", "vrc_upsample_horizon_ms", "vrc_upsample_cutoff",
@@ -412,13 +416,14 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
             "mirror", "ovl_hide_camera", "ovl_skeleton", "ovl_filtered_skeleton", "ovl_boxes", "ovl_timings", "steamvr_output",
             "vrc_head", "vrc_head_rot", "vrc_hips", "vrc_feet", "vrc_foot_rot", "vrc_knees", "vrc_chest",
             "vrc_elbows", "vrc_low_latency", "vrc_cam_drain", "vrc_log_trackers", "vrc_depth_smooth", "vrc_depth_fit",
-            "vrc_foot_lock", "vrc_head_lead", "vrc_floor_clip_steamvr", "vrc_upsample",
+            "vrc_foot_lock", "vrc_head_lead", "vrc_floor_clip_steamvr", "vrc_fc_cal_active", "vrc_upsample",
         ), bool),
         **dict.fromkeys((
             "pose_filter_strength", "vrc_pitch", "vrc_roll", "vrc_yaw", "vrc_scale", "vrc_leg_scale",
             "vrc_knee_straighten", "vrc_off_x", "vrc_off_y", "vrc_off_z", "vrc_deadzone_px", "vrc_lead_ms",
             "vrc_accel_strength", "vrc_upsample_horizon_ms", "vrc_upsample_cutoff",
             "vrc_upsample_slope", "vrc_upsample_blend_hz", "vrc_upsample_deadzone",
+            "vrc_fc_hip_follow", "vrc_fc_hip_min_rel", "vrc_fc_knee_min_rel", "vrc_fc_smooth_tau",
         ), float),
         "camera": int, "vrc_target_fps": int, "vrc_upsample_hz": int, "pose_filter": str, "focal": str,
         "vrc_real_height": lambda text: parse_number(text) if text.strip() else None,
@@ -442,6 +447,14 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                 self._vrc_offsets[k] = [float(x) for x in vals]
         if hasattr(self, "_select_node_fn"):
             self._select_node_fn(self._selected_tracker.get())
+        if hasattr(self, "_fc_cal_status_var"):
+            if self.vrc_fc_cal_active.get():
+                self._fc_cal_status_var.set(
+                    f"Floor clip cal: hip {self.vrc_fc_hip_follow.get():.2f}x, "
+                    f"min hip {self.vrc_fc_hip_min_rel.get():.2f}, tau {self.vrc_fc_smooth_tau.get():.2f}s"
+                )
+            else:
+                self._fc_cal_status_var.set("Floor clip cal: default (not calibrated)")
 
     def _save_settings(self, quiet: bool = False) -> None:
         try:
@@ -578,7 +591,41 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         if self._upsample_cal is not None:
             self._cancel_upsample_cal()
             return
+        if self._fc_cal is not None:
+            self._cancel_fc_cal()
+            return
         self._calib_say("Calibration cancelled", "error")
+
+    def _toggle_fc_cal(self) -> None:
+        if self._fc_cal is not None:
+            self._cancel_fc_cal()
+            return
+        if self.process is None:
+            self._fc_cal_status_var.set("Start tracking first, then calibrate")
+            self._calib_say("Start tracking first, then calibrate floor clip", "error")
+            return
+        from .upright import FloorClipCalibrator
+        self._fc_cal_last_msg = None
+        self._fc_cal = FloorClipCalibrator()
+        self._fc_cal_btn.configure(text="Cancel floor clip calibration")
+        msg = "Stand straight (2s) — measuring standing floor..."
+        self._fc_cal_status_var.set(msg)
+        self._calib_say(msg, "active")
+
+    def _cancel_fc_cal(self) -> None:
+        self._fc_cal = None
+        self._fc_cal_last_msg = None
+        if hasattr(self, "_fc_cal_btn"):
+            self._fc_cal_btn.configure(text="Calibrate floor clip (10 s squats)")
+        if hasattr(self, "_fc_cal_status_var"):
+            if self.vrc_fc_cal_active.get():
+                self._fc_cal_status_var.set(
+                    f"Floor clip cal: hip {self.vrc_fc_hip_follow.get():.2f}x, "
+                    f"min hip {self.vrc_fc_hip_min_rel.get():.2f}, tau {self.vrc_fc_smooth_tau.get():.2f}s"
+                )
+            else:
+                self._fc_cal_status_var.set("Floor clip cal: default (not calibrated)")
+        self._calib_say("Floor clip calibration cancelled", "error")
 
     def _toggle_upsample_cal(self) -> None:
         if self._upsample_cal is not None:
@@ -599,6 +646,8 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
     def _cancel_upsample_cal(self) -> None:
         self._upsample_cal = None
         self._upsample_cal_last_msg = None
+        self._fc_cal = None
+        self._fc_cal_last_msg = None
         if hasattr(self, "_upsample_cal_btn"):
             self._upsample_cal_btn.configure(text="Auto-calibrate upsampling (10 s)")
         if hasattr(self, "_upsample_status_var"):
@@ -1026,8 +1075,46 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                             hmd_pos = hmd_reader.read_hmd_pos() if rt.vrc_floor_clip_steamvr else None
                             hmd_y = hmd_pos[1] if hmd_pos is not None else None
                             with head_lead_lock:
+                                floor_clip.set_calibration(
+                                    active=rt.vrc_fc_cal_active,
+                                    hip_follow=rt.vrc_fc_hip_follow,
+                                    hip_min_rel=rt.vrc_fc_hip_min_rel,
+                                    knee_min_rel=rt.vrc_fc_knee_min_rel,
+                                    cam_smooth_tau_s=rt.vrc_fc_smooth_tau,
+                                )
                                 floor_clip.observe(trackers, hmd_y, u_val, now_ts)
                                 head_lead.observe(trackers, u_val, now_ts)
+
+                            fc_cal = self._fc_cal
+                            if fc_cal is not None:
+                                fc_state, fc_msg = fc_cal.update(trackers, hmd_y, time.perf_counter())
+                                if fc_state != "done":
+                                    if fc_msg != self._fc_cal_last_msg:
+                                        self._fc_cal_last_msg = fc_msg
+                                        self.after(0, lambda m=fc_msg: (
+                                            self._fc_cal_status_var.set(m),
+                                            self._calib_say(m, "active"),
+                                        ))
+                                elif self._fc_cal is fc_cal:
+                                    tuned_fc = fc_cal.compute()
+                                    self._fc_cal = None
+                                    self._fc_cal_last_msg = None
+
+                                    def _apply_fc_cal(cfg=tuned_fc):
+                                        self.vrc_fc_hip_follow.set(cfg["hip_follow"])
+                                        self.vrc_fc_hip_min_rel.set(cfg["hip_min_rel"])
+                                        self.vrc_fc_knee_min_rel.set(cfg["knee_min_rel"])
+                                        self.vrc_fc_smooth_tau.set(cfg["cam_smooth_tau_s"])
+                                        self.vrc_fc_cal_active.set(True)
+                                        self._fc_cal_btn.configure(text="Calibrate floor clip (10 s squats)")
+                                        done_msg = (
+                                            f"Floor clip cal: hip {cfg['hip_follow']:.2f}x, "
+                                            f"min hip {cfg['hip_min_rel']:.2f}, tau {cfg['cam_smooth_tau_s']:.2f}s"
+                                        )
+                                        self._fc_cal_status_var.set(done_msg)
+                                        self._calib_say(done_msg, "done")
+
+                                    self.after(0, _apply_fc_cal)
                         elif upright_box[0] is not None:
                             upright_box[0].close()
                             upright_box[0] = None
@@ -1291,6 +1378,8 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
             self._cancel_calibration()
         if self._upsample_cal is not None:
             self._cancel_upsample_cal()
+        if self._fc_cal is not None:
+            self._cancel_fc_cal()
         self.process = None
         self._starting = False
         if self.stop_event.is_set():

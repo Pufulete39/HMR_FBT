@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from hmr_fbt.interp import POS_KEYS, TrackerUpsampler, UpsampleCalibrator
-from hmr_fbt.upright import FloorClipFixer, HeadLead, UprightListener
+from hmr_fbt.upright import FloorClipCalibrator, FloorClipFixer, HeadLead, UprightListener
 
 
 def _make_pose(x: float = 0.0, y: float = 1.0, z: float = 2.0, yaw_rad: float = 0.0) -> dict[str, np.ndarray]:
@@ -193,6 +193,33 @@ class TestHeadLeadAndUprightRate(unittest.TestCase):
         out3 = fc.apply(stand_pose, hmd_y=1.10, upright=None)
         self.assertAlmostEqual(float(out3["left_knee"][1]), 0.52, places=4)
         self.assertGreaterEqual(float(out3["left_knee"][1]), 0.18 - 1e-4)
+
+    def test_floor_clip_calibrator_bounds_and_toggle(self):
+        cal = FloorClipCalibrator()
+        t = 0.0
+        dt = 1.0 / 15.0
+        for _ in range(160):
+            drop = 0.0 if t < 2.0 else 0.35 * max(0.0, np.sin(2.0 * (t - 2.0)))
+            pose = _make_pose(y=1.0)
+            pose["head"][1] -= drop
+            pose["chest"][1] -= drop * 0.95
+            pose["hips"][1] -= drop * 0.85
+            pose["left_knee"][1] = max(0.25, float(pose["left_knee"][1] - drop * 0.3))
+            pose["right_knee"][1] = max(0.25, float(pose["right_knee"][1] - drop * 0.3))
+            state, _ = cal.update(pose, hmd_y=1.60 - float(drop), t=t)
+            if state == "done":
+                break
+            t += dt
+        cfg = cal.compute()
+        self.assertGreaterEqual(cfg["hip_follow"], 0.70)
+        self.assertLessEqual(cfg["hip_follow"], 1.05)
+        self.assertGreaterEqual(cfg["cam_smooth_tau_s"], 0.15)
+        self.assertLessEqual(cfg["cam_smooth_tau_s"], 0.38)
+
+        fc = FloorClipFixer()
+        self.assertFalse(fc.cal_active)
+        fc.set_calibration(active=True, **cfg)
+        self.assertTrue(fc.cal_active)
 
 
 if __name__ == "__main__":

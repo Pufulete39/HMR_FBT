@@ -297,7 +297,23 @@ class FloorClipFixer:
         self.warmup_s = warmup_s
         self.cam_smooth_tau_s = cam_smooth_tau_s
         self.max_shift_m = max_shift_m
+        self.cal_active = False
+        self.cal_hip_follow = 0.90
+        self.cal_hip_min_rel = 0.11
+        self.cal_knee_min_rel = 0.05
         self.reset()
+
+    def set_calibration(self, *, active: bool, hip_follow: float = 0.90,
+                        hip_min_rel: float = 0.11, knee_min_rel: float = 0.05,
+                        cam_smooth_tau_s: float = 0.25) -> None:
+        self.cal_active = bool(active)
+        if active:
+            self.cal_hip_follow = float(np.clip(hip_follow, 0.65, 1.10))
+            self.cal_hip_min_rel = float(np.clip(hip_min_rel, 0.06, 0.25))
+            self.cal_knee_min_rel = float(np.clip(knee_min_rel, 0.03, 0.15))
+            self.cam_smooth_tau_s = float(np.clip(cam_smooth_tau_s, 0.10, 0.50))
+        else:
+            self.cam_smooth_tau_s = 0.25
 
     def reset(self) -> None:
         self.floor_y: float | None = None
@@ -394,12 +410,16 @@ class FloorClipFixer:
         fade = float(np.clip((self.max_shift_m - abs(missing)) / (0.5 * self.max_shift_m), 0.0, 1.0))
         self.shift = missing * fade
 
-        # Scale minimum hip/knee clearance from the user's own learned standing height (no extra calibration needed)
-        hip_min_y = float(self.floor_y + 0.11 * self.stand_h)
-        knee_min_y = float(self.floor_y + 0.05 * self.stand_h)
+        # Scale minimum hip/knee clearance from the user's own learned standing height
+        # (uses 10s squat calibration values once calibrated; otherwise defaults)
+        hip_rel = self.cal_hip_min_rel if self.cal_active else 0.11
+        knee_rel = self.cal_knee_min_rel if self.cal_active else 0.05
+        hip_follow = self.cal_hip_follow if self.cal_active else 0.90
+        hip_min_y = float(self.floor_y + hip_rel * self.stand_h)
+        knee_min_y = float(self.floor_y + knee_rel * self.stand_h)
 
-        # Shift upper body (hips slightly less than head so torso lean doesn't push hips too low)
-        for key, mult in (("head", 1.0), ("chest", 1.0), ("left_elbow", 1.0), ("right_elbow", 1.0), ("hips", 0.9)):
+        # Shift upper body
+        for key, mult in (("head", 1.0), ("chest", 1.0), ("left_elbow", 1.0), ("right_elbow", 1.0), ("hips", hip_follow)):
             if key in out:
                 p = np.array(out[key], np.float32)
                 p[1] -= self.shift * mult
@@ -423,3 +443,88 @@ class FloorClipFixer:
                 out[fkey] = fp
 
         return out
+
+
+class FloorClipCalibrator:
+    """Two-phase (10 s) squat calibrator for FloorClipFixer.
+
+    Phase 1 (0..2 s): Stand straight -> measures standing baseline (hmd_y, cam_h, floor_y).
+    Phase 2 (2..10 s): Squat up and down at various speeds -> measures real hip-to-HMD drop ratio,
+      deepest hip/knee clearance above floor_y, and camera response lag.
+    """
+
+    STAND_SECS = 2.0
+    TOTAL_SECS = 10.0
+
+    def __init__(self) -> None:
+        self._t0: float | None = None
+        self._samples: list[tuple[float, float, float, float, float, float | None]] = []
+
+    def update(self, trackers: dict[str, np.ndarray], hmd_y: float | None, t: float) -> tuple[str, str]:
+        if self._t0 is None:
+            self._t0 = t
+        cam_h, cam_floor = FloorClipFixer._cam_height_and_floor(trackers)
+        hip_y = float(trackers["hips"][1])
+        knee_y = 0.5 * (float(trackers["left_knee"][1]) + float(trackers["right_knee"][1]))
+        self._samples.append((t, cam_h, cam_floor, hip_y, knee_y, hmd_y))
+
+        elapsed = t - self._t0
+        if elapsed < self.STAND_SECS:
+            rem = math.ceil(self.STAND_SECS - elapsed)
+            return "stand", f"Stand straight ({rem}s) — measuring standing floor..."
+        if elapsed < self.TOTAL_SECS:
+            rem = math.ceil(self.TOTAL_SECS - elapsed)
+            return "squat", f"Squat up & down at various speeds ({rem}s)..."
+        return "done", "Floor clip calibration complete"
+
+    def compute(self) -> dict[str, float]:
+        if len(self._samples) < 15:
+            return {
+                "hip_follow": 0.90,
+                "hip_min_rel": 0.11,
+                "knee_min_rel": 0.05,
+                "cam_smooth_tau_s": 0.25,
+            }
+
+        t0 = self._samples[0][0]
+        stand = [s for s in self._samples if (s[0] - t0) <= self.STAND_SECS]
+        if len(stand) < 3:
+            stand = self._samples[:min(10, len(self._samples))]
+
+        stand_h = float(np.median([s[1] for s in stand]))
+        floor_y = float(np.median([s[2] for s in stand]))
+        stand_hip_y = float(np.median([s[3] for s in stand]))
+        hmd_stand_vals = [s[5] for s in stand if s[5] is not None]
+        stand_hmd_y = float(np.median(hmd_stand_vals)) if hmd_stand_vals else None
+
+        squat = [s for s in self._samples if (s[0] - t0) > self.STAND_SECS]
+        if not squat:
+            squat = self._samples
+
+        # Measure real hip drop vs head/HMD drop during squats
+        ratios: list[float] = []
+        for _, cam_h, _, hip_y, _, hmd_y in squat:
+            head_drop = (stand_hmd_y - hmd_y) if (stand_hmd_y is not None and hmd_y is not None) else (stand_h - cam_h)
+            hip_drop = stand_hip_y - hip_y
+            if head_drop > 0.15 and hip_drop > 0.05:
+                ratios.append(hip_drop / head_drop)
+        hip_follow = round(float(np.clip(np.median(ratios) if ratios else 0.90, 0.70, 1.05)), 2)
+
+        # Measure deepest hip and knee clearance relative to stand_h
+        hip_min = float(np.percentile([s[3] - floor_y for s in squat], 5))
+        knee_min = float(np.percentile([s[4] - floor_y for s in squat], 5))
+        hip_min_rel = round(float(np.clip(hip_min / max(0.8, stand_h), 0.07, 0.22)), 3)
+        knee_min_rel = round(float(np.clip(knee_min / max(0.8, stand_h), 0.03, 0.14)), 3)
+
+        # Adapt cam_smooth_tau_s to camera FPS (lower FPS -> slightly smoother baseline)
+        dts = np.diff([s[0] for s in self._samples])
+        dts = dts[(dts > 1e-4) & (dts < 0.25)]
+        dt_mean = float(np.mean(dts)) if len(dts) else 1.0 / 30.0
+        cam_smooth_tau_s = round(float(np.clip(dt_mean * 5.0, 0.15, 0.38)), 2)
+
+        return {
+            "hip_follow": hip_follow,
+            "hip_min_rel": hip_min_rel,
+            "knee_min_rel": knee_min_rel,
+            "cam_smooth_tau_s": cam_smooth_tau_s,
+        }

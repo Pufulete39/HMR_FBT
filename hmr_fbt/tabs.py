@@ -707,15 +707,44 @@ class TabsMixin:
         )
         fc_lbl = parent.grid_slaves(row=f.row - 1, column=0)[0]
 
+        self.vrc_fc_cal_active = tk.BooleanVar(value=False)
+        self.vrc_fc_hip_follow = tk.DoubleVar(value=0.90)
+        self.vrc_fc_hip_min_rel = tk.DoubleVar(value=0.11)
+        self.vrc_fc_knee_min_rel = tk.DoubleVar(value=0.05)
+        self.vrc_fc_smooth_tau = tk.DoubleVar(value=0.25)
+
+        self._fc_cal_btn = f.button(
+            "Calibrate floor clip (10 s squats)", self._toggle_fc_cal, pady=SP_XS,
+            tip="Optional 10 s calibration: stand straight (2 s), then squat up and down at various speeds (8 s). Off by default; automatically used once calibrated.",
+        )
+        self._fc_cal_status_var = tk.StringVar(value="Floor clip cal: default (not calibrated)")
+        fc_cal_lbl = tk.Label(
+            parent, textvariable=self._fc_cal_status_var,
+            bg=SURFACE, fg=MUTED, font=FONT_CAPTION, anchor="w", justify="left", wraplength=320,
+        )
+        fc_cal_lbl.grid(row=f.row, column=0, sticky="ew", padx=PAD, pady=(0, SP_XS))
+        f.row += 1
+
         def _sync_fc_mode(*_):
-            if self.vrc_head_lead.get():
+            show = self.vrc_head_lead.get()
+            steamvr = self.vrc_floor_clip_steamvr.get()
+            if show:
                 fc_row.grid()
                 fc_lbl.grid()
+                if steamvr:
+                    self._fc_cal_btn.grid()
+                    fc_cal_lbl.grid()
+                else:
+                    self._fc_cal_btn.grid_remove()
+                    fc_cal_lbl.grid_remove()
             else:
                 fc_row.grid_remove()
                 fc_lbl.grid_remove()
+                self._fc_cal_btn.grid_remove()
+                fc_cal_lbl.grid_remove()
 
         self.vrc_head_lead.trace_add("write", _sync_fc_mode)
+        self.vrc_floor_clip_steamvr.trace_add("write", _sync_fc_mode)
         _sync_fc_mode()
 
         f.section("Calibration")
