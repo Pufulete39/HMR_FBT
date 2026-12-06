@@ -98,16 +98,20 @@ class LegBoneLock:
             l_hk = self._hip_knee[side]
             l_kf = self._shin[side]
 
-            # Pull knee onto hip->foot line when leg is nearly straight (fixes foreshortened bent knees)
+            # Pull knee onto hip->foot line and recover Z-foreshortening when leg is nearly straight
             v_hf = foot - hips
             d_hf = float(np.linalg.norm(v_hf))
             total = l_hk + l_kf
             if total > 1e-4 and d_hf > 1e-4:
                 ratio = d_hf / total
-                if ratio > 0.93:
-                    alpha = min(1.0, (ratio - 0.93) / 0.05)
-                    line_knee = hips + (v_hf / d_hf) * l_hk
-                    knee = knee + (line_knee - knee) * (0.75 * alpha)
+                if ratio > 0.90:
+                    alpha = min(1.0, (ratio - 0.90) / 0.06)
+                    dir_hf = v_hf / d_hf
+                    line_knee = hips + dir_hf * l_hk
+                    knee = knee + (line_knee - knee) * alpha
+                    # Recover foreshortened leg reach along hip->foot so VRChat IK can straighten fully
+                    target_hf = d_hf + (total - d_hf) * (0.65 * alpha)
+                    foot = hips + dir_hf * target_hf
 
             v_hk = knee - hips
             v_kf = foot - knee
