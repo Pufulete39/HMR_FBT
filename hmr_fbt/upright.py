@@ -333,20 +333,22 @@ class FloorClipFixer:
             a_cam = 1.0 - math.exp(-dt / max(0.05, self.cam_smooth_tau_s))
             self._cam_h_smooth += (cam_h - self._cam_h_smooth) * a_cam
 
-        # Only learn during the initial warmup while standing; once warmed up, freeze the floor
-        # and standing baselines so looking up/down or leaning never moves the floor.
-        if self._stand_elapsed >= self.warmup_s:
-            return
+        # Adapt standing baseline while standing (Upright > 0.9, or near learned HMD height)
+        is_standing = False
+        if upright is not None:
+            is_standing = upright > 0.9
+        elif hmd_y is not None:
+            is_standing = (self._stand_elapsed < self.warmup_s) or (
+                self.stand_hmd_y is not None and abs(hmd_y - self.stand_hmd_y) < 0.08
+            )
 
-        is_standing = (upright > 0.9) if (upright is not None) else True
         if is_standing:
             if self.floor_y is None or self.stand_h is None:
                 self.floor_y = cam_floor
                 self.stand_h = cam_h
             elif dt > 0.0:
                 k = 1.0 - math.exp(-dt / max(0.1, self.learn_tau_s))
-                # Bias floor_y slightly toward the higher standing foot estimate so noise doesn't sink the floor
-                self.floor_y = max(self.floor_y + (cam_floor - self.floor_y) * k, cam_floor - 0.01)
+                self.floor_y += (cam_floor - self.floor_y) * k
                 self.stand_h += (cam_h - self.stand_h) * k
             if hmd_y is not None:
                 if self.stand_hmd_y is None:
