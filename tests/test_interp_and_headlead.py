@@ -187,12 +187,12 @@ class TestHeadLeadAndUprightRate(unittest.TestCase):
         self.assertGreaterEqual(float(out2["right_foot"][1]), 0.10 - 1e-4)
 
         # 3) Fast deep downward crouch (0.50 m) before 15 fps camera sees knees bend:
-        #    hips must stay above knees, and knees must stay above floor_y + 0.05
+        #    knees are NOT pulled down into hips, and stay >= floor_y + 0.08
         stand_pose["left_knee"] = np.array([-0.1, 0.52, 2.0], np.float32)
         stand_pose["right_knee"] = np.array([0.1, 0.52, 2.0], np.float32)
         out3 = fc.apply(stand_pose, hmd_y=1.10, upright=None)
-        self.assertGreater(float(out3["hips"][1]), float(out3["left_knee"][1]))
-        self.assertGreaterEqual(float(out3["left_knee"][1]), 0.15 - 1e-4)
+        self.assertAlmostEqual(float(out3["left_knee"][1]), 0.52, places=4)
+        self.assertGreaterEqual(float(out3["left_knee"][1]), 0.18 - 1e-4)
 
 
 if __name__ == "__main__":

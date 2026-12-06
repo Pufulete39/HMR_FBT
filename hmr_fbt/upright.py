@@ -403,12 +403,11 @@ class FloorClipFixer:
                     p[1] = max(p[1], float(self.floor_y + 0.18))
                 out[key] = p
 
-        # Clamp knees above floor_y + 0.08 m and below hips without adding a springy crouch shift
-        hips_y = float(out["hips"][1]) if "hips" in out else float(self.floor_y + 0.40)
+        # Clamp knees above floor_y + 0.08 m without pulling them down into the hips
         for kkey in ("left_knee", "right_knee"):
-            if kkey in out:
+            if kkey in out and float(out[kkey][1]) < self.floor_y + 0.08:
                 kp = np.array(out[kkey], np.float32)
-                kp[1] = float(np.clip(kp[1], self.floor_y + 0.08, max(self.floor_y + 0.08, hips_y - 0.05)))
+                kp[1] = float(self.floor_y + 0.08)
                 out[kkey] = kp
 
         # SlimeVR-style Floor Clip: constant floor_y clamp (never shifts feet up during crouches)
