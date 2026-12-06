@@ -99,7 +99,15 @@ public:
             pose.poseIsValid = true;
             pose.deviceIsConnected = true;
             pose.qWorldFromDriverRotation = {1, 0, 0, 0};  // positions below are already in raw tracking space
-            const auto position = hmr::body_to_anchor_space(anchor, packet);
+            auto position = hmr::body_to_anchor_space(anchor, packet);
+            // Enforce exact SteamVR physical floor (y = 0) per tracker role so feet/knees/hips never clip underground.
+            if (index_ == 1 || index_ == 2) {          // left_foot / right_foot (ankle)
+                position[1] = std::max(position[1], 0.07);
+            } else if (index_ == 3 || index_ == 4) {   // left_knee / right_knee
+                position[1] = std::max(position[1], 0.14);
+            } else if (index_ == 0) {                  // hips
+                position[1] = std::max(position[1], 0.22);
+            }
             std::copy(position.begin(), position.end(), pose.vecPosition);
             const auto turn = hmr::multiply(anchor.rotation,
                 {packet.rotation[0], packet.rotation[1], packet.rotation[2], packet.rotation[3]});
