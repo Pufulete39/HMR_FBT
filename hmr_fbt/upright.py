@@ -292,7 +292,7 @@ class FloorClipFixer:
     """
 
     def __init__(self, learn_tau_s: float = 1.2, warmup_s: float = 1.5,
-                 cam_smooth_tau_s: float = 0.25, max_shift_m: float = 0.70):
+                 cam_smooth_tau_s: float = 0.04, max_shift_m: float = 0.70):
         self.learn_tau_s = learn_tau_s
         self.warmup_s = warmup_s
         self.cam_smooth_tau_s = cam_smooth_tau_s

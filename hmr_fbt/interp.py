@@ -81,8 +81,9 @@ class _ErrorDecay:
         """Set c1, c2 so output position and velocity match prev_out at t_now."""
         err_p = prev_out_pos - new_target_pos
         err_v = prev_out_vel - new_target_vel
-        # Limit initial error velocity so a noisy velocity estimate never causes a spike.
-        err_v = np.clip(err_v, -_MAX_VEL, _MAX_VEL)
+        # Never allow initial error velocity to push *away* from the new target (prevents overshoot/rubber-banding).
+        away = (err_p * err_v) > 0.0
+        err_v = np.where(away, 0.0, np.clip(err_v, -_MAX_VEL, _MAX_VEL))
         self.c1 = err_p.astype(np.float64, copy=True)
         self.c2 = (err_v + omega * err_p).astype(np.float64, copy=True)
 
@@ -230,7 +231,11 @@ class TrackerUpsampler:
             # Speed-adaptive One-Euro-style cutoff on position & velocity
             inst_vel = np.clip((meas - self._last_meas[key]) / dt, -_MAX_VEL, _MAX_VEL)
             a_vel = _alpha(dt, max(2.0, self.min_cutoff_hz * 1.5))
-            v_est = self._vel[key] + a_vel * (inst_vel - self._vel[key])
+            # On sudden reversal/stop (e.g. bottom of a squat), bleed off stale velocity immediately
+            if float(np.dot(inst_vel, self._vel[key])) < 0.0:
+                v_est = 0.5 * inst_vel
+            else:
+                v_est = self._vel[key] + a_vel * (inst_vel - self._vel[key])
             speed = float(np.linalg.norm(v_est))
 
             # Deadzone velocity when nearly stationary so sensor noise is never projected forward.
