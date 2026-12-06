@@ -732,9 +732,27 @@ class TabsMixin:
         self.vrc_bone_lock = tk.BooleanVar(value=False)
         f.check(
             "Lock leg bone lengths", self.vrc_bone_lock,
-            tip="Learns your hip-to-knee and knee-to-ankle lengths on startup and locks them so the pose model cannot stretch or compress your legs during crouches.",
+            tip="Learns your hip-to-knee and knee-to-ankle lengths and locks them so the pose model cannot stretch or compress your legs, and straightens near-straight legs.",
             level="basic",
         )
+        self.vrc_bl_cal_active = tk.BooleanVar(value=False)
+        self.vrc_bl_l_hk = tk.DoubleVar(value=0.45)
+        self.vrc_bl_l_kf = tk.DoubleVar(value=0.42)
+        self.vrc_bl_r_hk = tk.DoubleVar(value=0.45)
+        self.vrc_bl_r_kf = tk.DoubleVar(value=0.42)
+        self._bl_cal_btn = f.button(
+            "Calibrate bone lock (3 s)", self._toggle_bl_cal, pady=SP_XS,
+            tip="Stand straight for 3 seconds to measure your exact leg segment lengths and enable Lock leg bone lengths.",
+            level="basic",
+        )
+        self._bl_cal_status_var = tk.StringVar(value="Bone lock: auto (not calibrated)")
+        bl_cal_lbl = tk.Label(
+            parent, textvariable=self._bl_cal_status_var,
+            bg=SURFACE, fg=MUTED, font=FONT_CAPTION, anchor="w", justify="left", wraplength=320,
+        )
+        bl_cal_lbl.grid(row=f.row, column=0, sticky="ew", padx=PAD, pady=(0, SP_XS))
+        f.row += 1
+        f.register("basic", [bl_cal_lbl])
         self.vrc_head_lead = tk.BooleanVar(value=True)
         f.check(
             "Fix floor clipping", self.vrc_head_lead,

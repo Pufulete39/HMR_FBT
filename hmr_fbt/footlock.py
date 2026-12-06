@@ -49,22 +49,31 @@ class FootLock:
 
 
 class LegBoneLock:
-    """Locks hip-to-knee and knee-to-foot segment lengths to prevent HMR pose stretching/shrinking."""
+    """Locks hip-to-knee and knee-to-foot segment lengths and straightens near-straight legs."""
 
     def __init__(self, warmup_frames: int = 30) -> None:
         self.warmup_frames = warmup_frames
+        self.calibrated = False
         self.reset()
 
     def reset(self) -> None:
         self._hip_knee: dict[str, float] = {}
         self._shin: dict[str, float] = {}
         self._samples = 0
+        self.calibrated = False
+
+    def set_lengths(self, left_hk: float, left_kf: float, right_hk: float, right_kf: float) -> None:
+        if left_hk > 0.1 and left_kf > 0.1 and right_hk > 0.1 and right_kf > 0.1:
+            self._hip_knee = {"left": float(left_hk), "right": float(right_hk)}
+            self._shin = {"left": float(left_kf), "right": float(right_kf)}
+            self._samples = self.warmup_frames
+            self.calibrated = True
 
     def __call__(self, trackers: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         hips = np.asarray(trackers["hips"], np.float32)
         out = dict(trackers)
 
-        if self._samples < self.warmup_frames:
+        if not self.calibrated and self._samples < self.warmup_frames:
             k = 1.0 if self._samples == 0 else 0.1
             for side in ("left", "right"):
                 knee = np.asarray(trackers[f"{side}_knee"], np.float32)
@@ -86,13 +95,69 @@ class LegBoneLock:
                 continue
             knee = np.asarray(trackers[f"{side}_knee"], np.float32)
             foot = np.asarray(trackers[f"{side}_foot"], np.float32)
+            l_hk = self._hip_knee[side]
+            l_kf = self._shin[side]
+
+            # Pull knee onto hip->foot line when leg is nearly straight (fixes foreshortened bent knees)
+            v_hf = foot - hips
+            d_hf = float(np.linalg.norm(v_hf))
+            total = l_hk + l_kf
+            if total > 1e-4 and d_hf > 1e-4:
+                ratio = d_hf / total
+                if ratio > 0.93:
+                    alpha = min(1.0, (ratio - 0.93) / 0.05)
+                    line_knee = hips + (v_hf / d_hf) * l_hk
+                    knee = knee + (line_knee - knee) * (0.75 * alpha)
+
             v_hk = knee - hips
             v_kf = foot - knee
             n_hk = float(np.linalg.norm(v_hk))
             n_kf = float(np.linalg.norm(v_kf))
             if n_hk > 1e-4 and n_kf > 1e-4:
-                new_knee = hips + (v_hk / n_hk) * self._hip_knee[side]
-                new_foot = new_knee + (v_kf / n_kf) * self._shin[side]
+                new_knee = hips + (v_hk / n_hk) * l_hk
+                new_foot = new_knee + (v_kf / n_kf) * l_kf
                 out[f"{side}_knee"] = new_knee.astype(np.float32)
                 out[f"{side}_foot"] = new_foot.astype(np.float32)
         return out
+
+
+class BoneLockCalibrator:
+    """3-second standing calibration for LegBoneLock segment lengths."""
+
+    DURATION_SECS = 3.0
+
+    def __init__(self) -> None:
+        self._t0: float | None = None
+        self._samples: list[tuple[float, float, float, float]] = []
+
+    def update(self, trackers: dict[str, np.ndarray], t: float) -> tuple[str, str]:
+        if self._t0 is None:
+            self._t0 = t
+        hips = np.asarray(trackers["hips"], np.float32)
+        lk = np.asarray(trackers["left_knee"], np.float32)
+        lf = np.asarray(trackers["left_foot"], np.float32)
+        rk = np.asarray(trackers["right_knee"], np.float32)
+        rf = np.asarray(trackers["right_foot"], np.float32)
+        l_hk = float(np.linalg.norm(lk - hips))
+        l_kf = float(np.linalg.norm(lf - lk))
+        r_hk = float(np.linalg.norm(rk - hips))
+        r_kf = float(np.linalg.norm(rf - rk))
+        if l_hk > 0.1 and l_kf > 0.1 and r_hk > 0.1 and r_kf > 0.1:
+            self._samples.append((l_hk, l_kf, r_hk, r_kf))
+
+        rem = max(0, int(np.ceil(self.DURATION_SECS - (t - self._t0))))
+        if (t - self._t0) < self.DURATION_SECS:
+            return "capture", f"Stand straight with legs straight ({rem}s) — measuring bone lengths..."
+        return "done", "Bone lock calibration complete"
+
+    def compute(self) -> dict[str, float]:
+        if not self._samples:
+            return {"left_hk": 0.45, "left_kf": 0.42, "right_hk": 0.45, "right_kf": 0.42}
+        arr = np.asarray(self._samples, dtype=np.float64)
+        med = np.median(arr, axis=0)
+        return {
+            "left_hk": round(float(med[0]), 4),
+            "left_kf": round(float(med[1]), 4),
+            "right_hk": round(float(med[2]), 4),
+            "right_kf": round(float(med[3]), 4),
+        }

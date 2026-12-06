@@ -56,6 +56,8 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         self._upsample_cal_last_msg = None
         self._fc_cal = None
         self._fc_cal_last_msg = None
+        self._bl_cal = None
+        self._bl_cal_last_msg = None
         self._osc_streamer = None
         self._cached_hmr = None
         self._cached_hmr_key = None
@@ -384,6 +386,14 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
             "Controls how many settings are shown: Basic (essential), Advanced (default), or Expert (all controls).",
         )
         self.ui_mode.trace_add("write", lambda *_: self._apply_ui_mode())
+        if hasattr(self, "_bl_cal_status_var"):
+            if self.vrc_bl_cal_active.get():
+                self._bl_cal_status_var.set(
+                    f"Bone lock: L {self.vrc_bl_l_hk.get():.2f}/{self.vrc_bl_l_kf.get():.2f} m, "
+                    f"R {self.vrc_bl_r_hk.get():.2f}/{self.vrc_bl_r_kf.get():.2f} m"
+                )
+            else:
+                self._bl_cal_status_var.set("Bone lock: auto (not calibrated)")
         self._apply_ui_mode()
 
         save_btn = tk.Button(
@@ -422,7 +432,8 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         "steamvr_output", "vrc_pitch", "vrc_roll", "vrc_yaw", "vrc_scale", "vrc_leg_scale",
         "vrc_knee_straighten", "vrc_off_x", "vrc_off_y", "vrc_off_z", "vrc_real_height", "calib_forgiving",
         "vrc_head", "vrc_head_rot", "vrc_hips", "vrc_feet", "vrc_foot_rot", "vrc_depth_smooth", "vrc_depth_fit",
-        "vrc_foot_lock", "vrc_bone_lock", "vrc_head_lead", "vrc_floor_clip_steamvr",
+        "vrc_foot_lock", "vrc_bone_lock", "vrc_bl_cal_active", "vrc_bl_l_hk", "vrc_bl_l_kf", "vrc_bl_r_hk", "vrc_bl_r_kf",
+        "vrc_head_lead", "vrc_floor_clip_steamvr",
         "vrc_fc_cal_active", "vrc_fc_hip_follow", "vrc_fc_hip_min_rel", "vrc_fc_knee_min_rel", "vrc_fc_smooth_tau",
         "vrc_knees", "vrc_chest", "vrc_elbows",
         "vrc_low_latency", "vrc_cam_drain", "vrc_high_prio", "vrc_target_fps", "vrc_lead_ms", "vrc_accel_strength",
@@ -436,7 +447,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
             "mirror", "ovl_hide_camera", "ovl_skeleton", "ovl_filtered_skeleton", "ovl_boxes", "ovl_timings", "steamvr_output",
             "vrc_head", "vrc_head_rot", "vrc_hips", "vrc_feet", "vrc_foot_rot", "vrc_knees", "vrc_chest",
             "vrc_elbows", "vrc_low_latency", "vrc_cam_drain", "vrc_log_trackers", "vrc_depth_smooth", "vrc_depth_fit",
-            "vrc_foot_lock", "vrc_bone_lock", "vrc_head_lead", "vrc_floor_clip_steamvr", "vrc_fc_cal_active", "vrc_upsample",
+            "vrc_foot_lock", "vrc_bone_lock", "vrc_bl_cal_active", "vrc_head_lead", "vrc_floor_clip_steamvr", "vrc_fc_cal_active", "vrc_upsample",
         ), bool),
         **dict.fromkeys((
             "pose_filter_strength", "vrc_pitch", "vrc_roll", "vrc_yaw", "vrc_scale", "vrc_leg_scale",
@@ -444,6 +455,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
             "vrc_accel_strength", "vrc_upsample_horizon_ms", "vrc_upsample_cutoff",
             "vrc_upsample_slope", "vrc_upsample_blend_hz", "vrc_upsample_deadzone",
             "vrc_fc_hip_follow", "vrc_fc_hip_min_rel", "vrc_fc_knee_min_rel", "vrc_fc_smooth_tau",
+            "vrc_bl_l_hk", "vrc_bl_l_kf", "vrc_bl_r_hk", "vrc_bl_r_kf",
         ), float),
         "camera": int, "vrc_target_fps": int, "vrc_upsample_hz": int, "pose_filter": str, "focal": str,
         "vrc_real_height": lambda text: parse_number(text) if text.strip() else None,
@@ -475,6 +487,14 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                 )
             else:
                 self._fc_cal_status_var.set("Floor clip cal: default (not calibrated)")
+        if hasattr(self, "_bl_cal_status_var"):
+            if self.vrc_bl_cal_active.get():
+                self._bl_cal_status_var.set(
+                    f"Bone lock: L {self.vrc_bl_l_hk.get():.2f}/{self.vrc_bl_l_kf.get():.2f} m, "
+                    f"R {self.vrc_bl_r_hk.get():.2f}/{self.vrc_bl_r_kf.get():.2f} m"
+                )
+            else:
+                self._bl_cal_status_var.set("Bone lock: auto (not calibrated)")
         self._apply_ui_mode()
 
     def _apply_ui_mode(self) -> None:
@@ -633,7 +653,41 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         if self._fc_cal is not None:
             self._cancel_fc_cal()
             return
+        if self._bl_cal is not None:
+            self._cancel_bl_cal()
+            return
         self._calib_say("Calibration cancelled", "error")
+
+    def _toggle_bl_cal(self) -> None:
+        if self._bl_cal is not None:
+            self._cancel_bl_cal()
+            return
+        if self.process is None:
+            self._bl_cal_status_var.set("Start tracking first, then calibrate")
+            self._calib_say("Start tracking first, then calibrate bone lock", "error")
+            return
+        from .footlock import BoneLockCalibrator
+        self._bl_cal_last_msg = None
+        self._bl_cal = BoneLockCalibrator()
+        self._bl_cal_btn.configure(text="Cancel bone lock calibration")
+        msg = "Stand straight with legs straight (3s) — measuring bone lengths..."
+        self._bl_cal_status_var.set(msg)
+        self._calib_say(msg, "active")
+
+    def _cancel_bl_cal(self) -> None:
+        self._bl_cal = None
+        self._bl_cal_last_msg = None
+        if hasattr(self, "_bl_cal_btn"):
+            self._bl_cal_btn.configure(text="Calibrate bone lock (3 s)")
+        if hasattr(self, "_bl_cal_status_var"):
+            if self.vrc_bl_cal_active.get():
+                self._bl_cal_status_var.set(
+                    f"Bone lock: L {self.vrc_bl_l_hk.get():.2f}/{self.vrc_bl_l_kf.get():.2f} m, "
+                    f"R {self.vrc_bl_r_hk.get():.2f}/{self.vrc_bl_r_kf.get():.2f} m"
+                )
+            else:
+                self._bl_cal_status_var.set("Bone lock: auto (not calibrated)")
+        self._calib_say("Bone lock calibration cancelled", "error")
 
     def _toggle_fc_cal(self) -> None:
         if self._fc_cal is not None:
@@ -654,6 +708,8 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
     def _cancel_fc_cal(self) -> None:
         self._fc_cal = None
         self._fc_cal_last_msg = None
+        self._bl_cal = None
+        self._bl_cal_last_msg = None
         if hasattr(self, "_fc_cal_btn"):
             self._fc_cal_btn.configure(text="Calibrate floor clip (10 s squats)")
         if hasattr(self, "_fc_cal_status_var"):
@@ -1102,7 +1158,41 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                             vertices_local=person.vertices_local,
                             cam_trans=body_trans,
                         )
+                        bl_cal = self._bl_cal
+                        if bl_cal is not None:
+                            bl_state, bl_msg = bl_cal.update(trackers, time.perf_counter())
+                            if bl_state != "done":
+                                if bl_msg != self._bl_cal_last_msg:
+                                    self._bl_cal_last_msg = bl_msg
+                                    self.after(0, lambda m=bl_msg: (
+                                        self._bl_cal_status_var.set(m),
+                                        self._calib_say(m, "active"),
+                                    ))
+                            elif self._bl_cal is bl_cal:
+                                tuned_bl = bl_cal.compute()
+                                self._bl_cal = None
+                                self._bl_cal_last_msg = None
+
+                                def _apply_bl_cal(cfg=tuned_bl):
+                                    self.vrc_bl_l_hk.set(cfg["left_hk"])
+                                    self.vrc_bl_l_kf.set(cfg["left_kf"])
+                                    self.vrc_bl_r_hk.set(cfg["right_hk"])
+                                    self.vrc_bl_r_kf.set(cfg["right_kf"])
+                                    self.vrc_bl_cal_active.set(True)
+                                    self.vrc_bone_lock.set(True)
+                                    self._bl_cal_btn.configure(text="Calibrate bone lock (3 s)")
+                                    done_msg = (
+                                        f"Bone lock: L {cfg['left_hk']:.2f}/{cfg['left_kf']:.2f} m, "
+                                        f"R {cfg['right_hk']:.2f}/{cfg['right_kf']:.2f} m — enabled"
+                                    )
+                                    self._bl_cal_status_var.set(done_msg)
+                                    self._calib_say(done_msg, "done")
+
+                                self.after(0, _apply_bl_cal)
+
                         if rt.vrc_bone_lock:
+                            if rt.vrc_bl_cal_active and not bone_lock.calibrated:
+                                bone_lock.set_lengths(rt.vrc_bl_l_hk, rt.vrc_bl_l_kf, rt.vrc_bl_r_hk, rt.vrc_bl_r_kf)
                             trackers = bone_lock(trackers)
                         else:
                             bone_lock.reset()
@@ -1423,6 +1513,8 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
             self._cancel_upsample_cal()
         if self._fc_cal is not None:
             self._cancel_fc_cal()
+        if self._bl_cal is not None:
+            self._cancel_bl_cal()
         self.process = None
         self._starting = False
         if self.stop_event.is_set():

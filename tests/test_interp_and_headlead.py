@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from hmr_fbt.footlock import LegBoneLock
+from hmr_fbt.footlock import BoneLockCalibrator, LegBoneLock
 from hmr_fbt.interp import POS_KEYS, TrackerUpsampler, UpsampleCalibrator
 from hmr_fbt.upright import FloorClipCalibrator, FloorClipFixer, HeadLead, UprightListener
 
@@ -241,6 +241,14 @@ class TestHeadLeadAndUprightRate(unittest.TestCase):
         expected_kf = float(np.linalg.norm(pose["left_foot"] - pose["left_knee"]))
         self.assertAlmostEqual(d_hk, expected_hk, places=4)
         self.assertAlmostEqual(d_kf, expected_kf, places=4)
+
+        cal = BoneLockCalibrator()
+        for i in range(5):
+            st, _ = cal.update(pose, t=float(i))
+        self.assertEqual(st, "done")
+        res = cal.compute()
+        self.assertAlmostEqual(res["left_hk"], expected_hk, places=3)
+        self.assertAlmostEqual(res["left_kf"], expected_kf, places=3)
 
 
 if __name__ == "__main__":
