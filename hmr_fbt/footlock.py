@@ -46,3 +46,53 @@ class FootLock:
             self._out[key] = o.copy()
             out[key] = o
         return out
+
+
+class LegBoneLock:
+    """Locks hip-to-knee and knee-to-foot segment lengths to prevent HMR pose stretching/shrinking."""
+
+    def __init__(self, warmup_frames: int = 30) -> None:
+        self.warmup_frames = warmup_frames
+        self.reset()
+
+    def reset(self) -> None:
+        self._hip_knee: dict[str, float] = {}
+        self._shin: dict[str, float] = {}
+        self._samples = 0
+
+    def __call__(self, trackers: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        hips = np.asarray(trackers["hips"], np.float32)
+        out = dict(trackers)
+
+        if self._samples < self.warmup_frames:
+            k = 1.0 if self._samples == 0 else 0.1
+            for side in ("left", "right"):
+                knee = np.asarray(trackers[f"{side}_knee"], np.float32)
+                foot = np.asarray(trackers[f"{side}_foot"], np.float32)
+                d_hk = float(np.linalg.norm(knee - hips))
+                d_kf = float(np.linalg.norm(foot - knee))
+                if d_hk > 0.1 and d_kf > 0.1:
+                    self._hip_knee[side] = d_hk if side not in self._hip_knee else (
+                        self._hip_knee[side] + (d_hk - self._hip_knee[side]) * k
+                    )
+                    self._shin[side] = d_kf if side not in self._shin else (
+                        self._shin[side] + (d_kf - self._shin[side]) * k
+                    )
+            self._samples += 1
+            return out
+
+        for side in ("left", "right"):
+            if side not in self._hip_knee or side not in self._shin:
+                continue
+            knee = np.asarray(trackers[f"{side}_knee"], np.float32)
+            foot = np.asarray(trackers[f"{side}_foot"], np.float32)
+            v_hk = knee - hips
+            v_kf = foot - knee
+            n_hk = float(np.linalg.norm(v_hk))
+            n_kf = float(np.linalg.norm(v_kf))
+            if n_hk > 1e-4 and n_kf > 1e-4:
+                new_knee = hips + (v_hk / n_hk) * self._hip_knee[side]
+                new_foot = new_knee + (v_kf / n_kf) * self._shin[side]
+                out[f"{side}_knee"] = new_knee.astype(np.float32)
+                out[f"{side}_foot"] = new_foot.astype(np.float32)
+        return out

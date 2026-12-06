@@ -16,7 +16,7 @@ import numpy as np
 from . import APP_VERSION, ROOT_DIR
 from .camera import CameraGrabber, open_camera
 from .depth import DepthSmoother, distance_report, measure_distance
-from .footlock import FootLock
+from .footlock import FootLock, LegBoneLock
 from .upright import FloorClipFixer, HeadLead, SteamVRHmdReader, UprightListener
 from .runtime import ensure_migraphx_cache, ensure_ort_runtime, ensure_trt_cache, resolve_device_id
 from .osc import VRChatOSCStreamer
@@ -402,7 +402,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         "steamvr_output", "vrc_pitch", "vrc_roll", "vrc_yaw", "vrc_scale", "vrc_leg_scale",
         "vrc_knee_straighten", "vrc_off_x", "vrc_off_y", "vrc_off_z", "vrc_real_height", "calib_forgiving",
         "vrc_head", "vrc_head_rot", "vrc_hips", "vrc_feet", "vrc_foot_rot", "vrc_depth_smooth", "vrc_depth_fit",
-        "vrc_foot_lock", "vrc_head_lead", "vrc_floor_clip_steamvr",
+        "vrc_foot_lock", "vrc_bone_lock", "vrc_head_lead", "vrc_floor_clip_steamvr",
         "vrc_fc_cal_active", "vrc_fc_hip_follow", "vrc_fc_hip_min_rel", "vrc_fc_knee_min_rel", "vrc_fc_smooth_tau",
         "vrc_knees", "vrc_chest", "vrc_elbows",
         "vrc_low_latency", "vrc_cam_drain", "vrc_high_prio", "vrc_target_fps", "vrc_lead_ms", "vrc_accel_strength",
@@ -416,7 +416,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
             "mirror", "ovl_hide_camera", "ovl_skeleton", "ovl_filtered_skeleton", "ovl_boxes", "ovl_timings", "steamvr_output",
             "vrc_head", "vrc_head_rot", "vrc_hips", "vrc_feet", "vrc_foot_rot", "vrc_knees", "vrc_chest",
             "vrc_elbows", "vrc_low_latency", "vrc_cam_drain", "vrc_log_trackers", "vrc_depth_smooth", "vrc_depth_fit",
-            "vrc_foot_lock", "vrc_head_lead", "vrc_floor_clip_steamvr", "vrc_fc_cal_active", "vrc_upsample",
+            "vrc_foot_lock", "vrc_bone_lock", "vrc_head_lead", "vrc_floor_clip_steamvr", "vrc_fc_cal_active", "vrc_upsample",
         ), bool),
         **dict.fromkeys((
             "pose_filter_strength", "vrc_pitch", "vrc_roll", "vrc_yaw", "vrc_scale", "vrc_leg_scale",
@@ -943,6 +943,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
             frame_i = 0
             depth = DepthSmoother()
             foot_lock = FootLock()
+            bone_lock = LegBoneLock()
             head_lead, head_lead_lock = HeadLead(), threading.Lock()
             floor_clip = FloorClipFixer()
             hmd_reader = SteamVRHmdReader()
@@ -1063,6 +1064,10 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                             vertices_local=person.vertices_local,
                             cam_trans=body_trans,
                         )
+                        if rt.vrc_bone_lock:
+                            trackers = bone_lock(trackers)
+                        else:
+                            bone_lock.reset()
                         if rt.vrc_foot_lock:
                             trackers = foot_lock(trackers, now_ts)
                         if rt.vrc_head_lead:

@@ -695,6 +695,11 @@ class TabsMixin:
             "Lock planted feet", self.vrc_foot_lock,
             tip="Holds a foot completely still while it stands on the ground and lets go as soon as it moves.",
         )
+        self.vrc_bone_lock = tk.BooleanVar(value=False)
+        f.check(
+            "Lock leg bone lengths", self.vrc_bone_lock,
+            tip="Learns your hip-to-knee and knee-to-ankle lengths on startup and locks them so the pose model cannot stretch or compress your legs during crouches.",
+        )
         self.vrc_head_lead = tk.BooleanVar(value=True)
         f.check(
             "Fix floor clipping", self.vrc_head_lead,

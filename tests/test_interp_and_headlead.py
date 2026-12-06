@@ -5,6 +5,7 @@ import unittest
 
 import numpy as np
 
+from hmr_fbt.footlock import LegBoneLock
 from hmr_fbt.interp import POS_KEYS, TrackerUpsampler, UpsampleCalibrator
 from hmr_fbt.upright import FloorClipCalibrator, FloorClipFixer, HeadLead, UprightListener
 
@@ -220,6 +221,26 @@ class TestHeadLeadAndUprightRate(unittest.TestCase):
         self.assertFalse(fc.cal_active)
         fc.set_calibration(active=True, **cfg)
         self.assertTrue(fc.cal_active)
+
+    def test_leg_bone_lock_preserves_segment_lengths(self):
+        bl = LegBoneLock(warmup_frames=5)
+        pose = _make_pose(y=1.0)
+        pose["left_knee"] = np.array([-0.1, 0.55, 2.0], np.float32)
+        pose["right_knee"] = np.array([0.1, 0.55, 2.0], np.float32)
+        for _ in range(5):
+            bl(pose)
+
+        # Stretch leg artificially (e.g. HMR noise/crouch stretch) -> locked back to learned lengths
+        stretched = dict(pose)
+        stretched["left_knee"] = np.array([-0.1, 0.30, 2.0], np.float32)
+        stretched["left_foot"] = np.array([-0.1, -0.30, 2.0], np.float32)
+        out = bl(stretched)
+        d_hk = float(np.linalg.norm(out["left_knee"] - out["hips"]))
+        d_kf = float(np.linalg.norm(out["left_foot"] - out["left_knee"]))
+        expected_hk = float(np.linalg.norm(pose["left_knee"] - pose["hips"]))
+        expected_kf = float(np.linalg.norm(pose["left_foot"] - pose["left_knee"]))
+        self.assertAlmostEqual(d_hk, expected_hk, places=4)
+        self.assertAlmostEqual(d_kf, expected_kf, places=4)
 
 
 if __name__ == "__main__":
