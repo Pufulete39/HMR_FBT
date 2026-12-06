@@ -17,8 +17,8 @@ See runs in the repo's **Actions** tab. A red cross means the build failed; clic
 ## Make a release
 
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 A few minutes later the release shows up under **Releases** with `HMR_FBT.zip` attached and notes listing the commits since the last tag.

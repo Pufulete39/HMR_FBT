@@ -260,7 +260,8 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         self._build_calibrate_tab(tab_cal)
         self._build_offsets_tab(tab_off)
         self._build_advanced_tab(tab_adv)
-        for cv in (c_track, c_cal, c_off, c_adv):
+        self._scroll_canvases = (c_track, c_cal, c_off, c_adv)
+        for cv in self._scroll_canvases:
             cv.configure(scrollregion=cv.bbox("all"))
 
         tab_console = tk.Frame(nb, bg=SURFACE)
@@ -367,6 +368,24 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         self.start_btn.grid(row=0, column=0, sticky="w")
         attach_tooltip(self.start_btn, "Start or stop the camera capture, InstantHMR pose pipeline, and OSC output.")
 
+        self.ui_mode = tk.StringVar(value="advanced")
+        mode_wrap = tk.Frame(actions, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
+        mode_wrap.grid(row=0, column=1, sticky="w", padx=(SP_MD, SP_SM))
+        self._mode_buttons: dict[str, tk.Button] = {}
+        for m_val, m_lbl in (("basic", "Basic"), ("advanced", "Advanced"), ("expert", "Expert")):
+            mb = tk.Button(
+                mode_wrap, text=m_lbl, command=lambda m=m_val: self.ui_mode.set(m),
+                relief="flat", font=FONT_CAPTION_BOLD, padx=SP_SM, pady=SP_XS, cursor="hand2", highlightthickness=0,
+            )
+            mb.pack(side="left")
+            self._mode_buttons[m_val] = mb
+        attach_tooltip(
+            mode_wrap,
+            "Controls how many settings are shown: Basic (essential), Advanced (default), or Expert (all controls).",
+        )
+        self.ui_mode.trace_add("write", lambda *_: self._apply_ui_mode())
+        self._apply_ui_mode()
+
         save_btn = tk.Button(
             actions, text="Save Settings", command=self._save_settings,
             bg=SURFACE, fg=TEXT, activebackground=INPUT_BG, activeforeground=TEXT,
@@ -396,6 +415,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
     # ---------------- Settings ----------------
     SETTINGS_PATH = ROOT_DIR / "hmr_fbt_settings.json"
     _SETTING_VARS = (
+        "ui_mode",
         "model", "fit", "device", "gpu", "detector", "max_persons", "det_stride", "det_conf",
         "camera", "focal", "pose_filter", "pose_filter_strength", "vrc_deadzone_px",
         "mirror", "ovl_hide_camera", "ovl_skeleton", "ovl_filtered_skeleton", "ovl_3d_skeleton", "ovl_boxes", "ovl_timings",
@@ -455,6 +475,24 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                 )
             else:
                 self._fc_cal_status_var.set("Floor clip cal: default (not calibrated)")
+        self._apply_ui_mode()
+
+    def _apply_ui_mode(self) -> None:
+        mode = self.ui_mode.get() if hasattr(self, "ui_mode") else "advanced"
+        if mode not in ("basic", "advanced", "expert"):
+            mode = "advanced"
+        for m_val, mb in getattr(self, "_mode_buttons", {}).items():
+            active = m_val == mode
+            mb.configure(
+                bg=ACCENT if active else SURFACE,
+                fg="#ffffff" if active else MUTED,
+                activebackground=ACCENT if active else INPUT_BG,
+                activeforeground="#ffffff" if active else TEXT,
+            )
+        for tf in getattr(self, "_tab_forms", []):
+            tf.apply_mode(mode)
+        for cv in getattr(self, "_scroll_canvases", ()):
+            cv.configure(scrollregion=cv.bbox("all"))
 
     def _save_settings(self, quiet: bool = False) -> None:
         try:
@@ -584,6 +622,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         if mode == "toes":
             self._calib_say("Leg scale: touch your feet with your hands (bending your knees is fine), then hold still")
         else:
+            self.vrc_head_rot.set(True)
             self._calib_say("Stand facing the camera and hold a T-pose (arms straight out to the sides)")
 
     def _cancel_calibration(self) -> None:
@@ -646,8 +685,6 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
     def _cancel_upsample_cal(self) -> None:
         self._upsample_cal = None
         self._upsample_cal_last_msg = None
-        self._fc_cal = None
-        self._fc_cal_last_msg = None
         if hasattr(self, "_upsample_cal_btn"):
             self._upsample_cal_btn.configure(text="Auto-calibrate upsampling (10 s)")
         if hasattr(self, "_upsample_status_var"):
@@ -1038,6 +1075,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
 
                                     def _apply_cal(p=pitch_d, r=roll_d, d=depth_d, s=sc):
                                         self._recenter_steamvr_output(notify=False)
+                                        self.vrc_head_rot.set(True)
                                         self.vrc_pitch.set(p)
                                         self.vrc_roll.set(r)
                                         self.vrc_off_z.set(d)

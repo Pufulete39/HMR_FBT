@@ -124,17 +124,21 @@ class TabsMixin:
 
     def _build_tracking_tab(self, parent: tk.Frame) -> None:
         f = TabForm(parent)
+        self._tab_forms = getattr(self, "_tab_forms", [])
+        self._tab_forms.append(f)
 
         f.section("Model")
         self.model = tk.StringVar(value="medium")
         f.combo(
             "Pose model", self.model, MODELS,
             tip="InstantHMR backbone size. 'medium' is the most accurate; smaller ones (nano/tiny) run faster. Note: 'medium-commercial' is the worst in accuracy.",
+            level="basic",
         )
         self.fit = tk.IntVar(value=2)
         f.combo(
             "Kinematic fit crops", self.fit, [0, 1, 2],
             tip="Refines the 3D pose with an analytical kinematic fit. 2 crops gives the best accuracy; 0 disables the fit for maximum speed.",
+            level="advanced",
         )
         self._gpus = enumerate_gpus()
         default_device = default_device_for(self._gpus)
@@ -174,12 +178,14 @@ class TabsMixin:
                 "CUDA supports NVIDIA GPUs compatible with CUDA 12.8; DirectML supports AMD, Intel, and integrated GPUs on Windows; "
                 "MIGraphX supports AMD GPUs on Linux (compiles for about a minute on first run); CPU runs without a GPU."
             ),
+            level="advanced",
         )
         gpu_choices = [AUTO_GPU_LABEL, *(g["label"] for g in self._gpus)]
         self.gpu = tk.StringVar(value=AUTO_GPU_LABEL)
         f.combo(
             "GPU", self.gpu, gpu_choices,
             tip="Select which GPU to run inference on (useful for systems with multiple GPUs or integrated + discrete graphics).",
+            level="advanced",
         )
 
         f.section("Detector")
@@ -187,21 +193,25 @@ class TabsMixin:
         f.combo(
             "RF-DETR variant", self.detector, DETECTORS,
             tip="Person detector model size. Nano is fastest and usually sufficient for single-person webcam tracking.",
+            level="basic",
         )
         self.max_persons = tk.IntVar(value=1)
         f.spinbox(
             "Max persons", self.max_persons, 1, 8, 1,
             tip="Maximum number of people tracked per frame. Keep at 1 for solo VRChat FBT.",
+            level="advanced",
         )
         self.det_stride = tk.IntVar(value=0)
         f.spinbox(
             "Detector stride (0 = lock-on)", self.det_stride, 0, 60, 1,
             tip="How often (in frames) to re-run the person detector. 0 locks onto the detected person using keypoints until lost.",
+            level="advanced",
         )
         self.det_conf = tk.DoubleVar(value=0.5)
         f.spinbox(
             "Confidence threshold", self.det_conf, 0.1, 0.95, 0.05,
             tip="Minimum confidence required to accept a person detection. Lower this if tracking drops in dim lighting.",
+            level="expert",
         )
 
         f.section("Camera and filtering")
@@ -258,11 +268,13 @@ class TabsMixin:
         f.slider(
             "Filter strength", self.pose_filter_strength, 0.0, 1.0, 0.05,
             tip="Smoothing intensity. Higher values reduce jitter more (0 disables filtering); 0.10 is the tuned default.",
+            level="advanced",
         )
         self.vrc_deadzone_px = tk.DoubleVar(value=1.5)
         f.slider(
             "Pixel deadzone", self.vrc_deadzone_px, 0.0, 8.0, 0.5, unit="px", fmt="{:.1f}",
             tip="Ignores tiny tracker movements smaller than this pixel radius (scaled by depth and focal length) to keep limbs still while idle.",
+            level="advanced",
         )
 
         f.section("Preview overlays")
@@ -370,6 +382,8 @@ class TabsMixin:
 
     def _build_calibrate_tab(self, parent: tk.Frame) -> None:
         f = TabForm(parent)
+        self._tab_forms = getattr(self, "_tab_forms", [])
+        self._tab_forms.append(f)
 
         f.section("Tracker output")
         self.steamvr_output = tk.BooleanVar(value=False)
@@ -421,46 +435,55 @@ class TabsMixin:
         f.slider(
             "Camera pitch", self.vrc_pitch, -45.0, 45.0, 0.5, unit="deg", fmt="{:.1f}",
             tip="Compensates for upward or downward tilt of your webcam.",
+            level="advanced",
         )
         self.vrc_roll = tk.DoubleVar(value=0.0)
         f.slider(
             "Camera roll", self.vrc_roll, -45.0, 45.0, 0.5, unit="deg", fmt="{:.1f}",
             tip="Compensates for sideways tilt of your webcam.",
+            level="advanced",
         )
         self.vrc_yaw = tk.DoubleVar(value=0.0)
         f.slider(
             "Camera yaw", self.vrc_yaw, -180.0, 180.0, 1.0, unit="deg", fmt="{:.0f}",
             tip="Rotates your tracking playspace horizontally to match your VR playspace facing direction.",
+            level="advanced",
         )
         self.vrc_scale = tk.DoubleVar(value=1.0)
         f.slider(
             "Body scale", self.vrc_scale, 0.5, 1.5, 0.02,
             tip="Global multiplier for all tracker positions relative to the origin.",
+            level="advanced",
         )
         self.vrc_leg_scale = tk.DoubleVar(value=1.0)
         f.slider(
             "Leg scale", self.vrc_leg_scale, 0.7, 1.4, 0.02,
             tip="Scales knee and foot distances from the hips to match avatar leg proportions.",
+            level="advanced",
         )
         self.vrc_knee_straighten = tk.DoubleVar(value=0.0)
         f.slider(
             "Straight-leg assist", self.vrc_knee_straighten, 0.0, 1.0, 0.05,
             tip="Pulls knee trackers toward the hip-ankle line when legs are nearly straight to prevent false knee bending.",
+            level="advanced",
         )
         self.vrc_off_x = tk.DoubleVar(value=0.0)
         f.slider(
             "Global offset X (right)", self.vrc_off_x, -2.0, 2.0, 0.02, unit="m",
             tip="Shifts all trackers left or right in VRChat space (meters).",
+            level="advanced",
         )
         self.vrc_off_y = tk.DoubleVar(value=0.0)
         f.slider(
             "Global offset Y (up)", self.vrc_off_y, -2.0, 2.0, 0.02, unit="m",
             tip="Shifts all trackers up or down in VRChat space (meters).",
+            level="advanced",
         )
         self.vrc_off_z = tk.DoubleVar(value=0.0)
         f.slider(
             "Global offset Z (fwd)", self.vrc_off_z, -2.0, 2.0, 0.02, unit="m",
             tip="Shifts all trackers forward or backward in VRChat space (meters).",
+            level="advanced",
         )
 
         f.section("Active trackers")
@@ -643,38 +666,46 @@ class TabsMixin:
 
     def _build_advanced_tab(self, parent: tk.Frame) -> None:
         f = TabForm(parent)
+        self._tab_forms = getattr(self, "_tab_forms", [])
+        self._tab_forms.append(f)
 
         f.section("Latency and scheduling")
         self.vrc_low_latency = tk.BooleanVar(value=False)
         f.check(
             "Skip preview frames for lower latency", self.vrc_low_latency,
             tip="Renders the GUI preview every 4th frame while still sending OSC every frame, reducing UI overhead.",
+            level="advanced",
         )
         self.vrc_cam_drain = tk.BooleanVar(value=True)
         f.check(
             "Drain stale USB camera frames", self.vrc_cam_drain,
             tip="Flushes buffered camera frames before reading so inference always uses the newest frame.",
+            level="expert",
         )
         self.vrc_high_prio = tk.BooleanVar(value=True)
         f.check(
             "Prioritize GPU & CPU over VRChat", self.vrc_high_prio,
             tip="Sets high Windows CPU and D3D GPU scheduling priority so VRChat does not starve pose inference.",
+            level="advanced",
         )
 
         self.vrc_target_fps = tk.IntVar(value=45)
         f.slider(
             "Target FPS (0 = uncapped)", self.vrc_target_fps, 0, 60, 5, unit="fps", fmt="{:d}",
             tip="Caps the tracking loop rate to keep GPU usage steady and leave headroom for VRChat. 0 runs uncapped.",
+            level="advanced",
         )
         self.vrc_lead_ms = tk.DoubleVar(value=0.0)
         f.slider(
             "Velocity + accel prediction lead", self.vrc_lead_ms, 0.0, 40.0, 2.0, unit="ms", fmt="{:.0f}",
             tip="Extrapolates tracker positions slightly forward in time using filtered velocity and acceleration to offset camera/inference latency.",
+            level="expert",
         )
         self.vrc_accel_strength = tk.DoubleVar(value=0.0)
         f.slider(
             "Acceleration prediction strength", self.vrc_accel_strength, 0.0, 2.0, 0.1, fmt="{:.1f}",
             tip="Controls how strongly acceleration contributes to prediction lead, helping trackers follow speeding up and slowing down sooner.",
+            level="expert",
         )
 
         f.section("Tracking aids")
@@ -684,33 +715,39 @@ class TabsMixin:
             tip="Places you where your skeleton projects onto the image, so steps toward or away "
                 "from the camera have their real size. Needs the right Focal length. Off uses the "
                 "pose model's own distance, which exaggerates that motion.",
+            level="advanced",
         )
         self.vrc_depth_smooth = tk.BooleanVar(value=True)
         f.check(
             "Steady camera distance", self.vrc_depth_smooth,
             tip="Smooths only how far you are from the camera, the shakiest part of the pose model's output. Walking toward or away from the camera follows about one frame later.",
+            level="basic",
         )
         self.vrc_foot_lock = tk.BooleanVar(value=True)
         f.check(
             "Lock planted feet", self.vrc_foot_lock,
             tip="Holds a foot completely still while it stands on the ground and lets go as soon as it moves.",
+            level="basic",
         )
         self.vrc_bone_lock = tk.BooleanVar(value=False)
         f.check(
             "Lock leg bone lengths", self.vrc_bone_lock,
             tip="Learns your hip-to-knee and knee-to-ankle lengths on startup and locks them so the pose model cannot stretch or compress your legs during crouches.",
+            level="basic",
         )
         self.vrc_head_lead = tk.BooleanVar(value=True)
         f.check(
             "Fix floor clipping", self.vrc_head_lead,
             tip="Prevents feet from sinking below the floor and eliminates crouch/stand-up lag using SteamVR HMD height + SlimeVR-style floor clamping (or Legacy VRChat OSC mode).",
+            level="basic",
         )
         self.vrc_floor_clip_steamvr = tk.BooleanVar(value=True)
-        fc_row = f.switch(
+        f.switch(
             "Floor clipping mode", "Legacy", "SteamVR", self.vrc_floor_clip_steamvr,
             tip="SteamVR (default): anchors to real SteamVR HMD height (0 ms latency) + clamps feet to floor, falling back to VRChat OSC if SteamVR is closed. Legacy: uses VRChat OSC Upright only.",
+            level="basic",
+            when=lambda: self.vrc_head_lead.get(),
         )
-        fc_lbl = parent.grid_slaves(row=f.row - 1, column=0)[0]
 
         self.vrc_fc_cal_active = tk.BooleanVar(value=False)
         self.vrc_fc_hip_follow = tk.DoubleVar(value=0.90)
@@ -721,6 +758,8 @@ class TabsMixin:
         self._fc_cal_btn = f.button(
             "Calibrate floor clip (10 s squats)", self._toggle_fc_cal, pady=SP_XS,
             tip="Optional 10 s calibration: stand straight (2 s), then squat up and down at various speeds (8 s). Off by default; automatically used once calibrated.",
+            level="basic",
+            when=lambda: self.vrc_head_lead.get() and self.vrc_floor_clip_steamvr.get(),
         )
         self._fc_cal_status_var = tk.StringVar(value="Floor clip cal: default (not calibrated)")
         fc_cal_lbl = tk.Label(
@@ -729,34 +768,20 @@ class TabsMixin:
         )
         fc_cal_lbl.grid(row=f.row, column=0, sticky="ew", padx=PAD, pady=(0, SP_XS))
         f.row += 1
+        f.register("basic", [fc_cal_lbl], when=lambda: self.vrc_head_lead.get() and self.vrc_floor_clip_steamvr.get())
 
         def _sync_fc_mode(*_):
-            show = self.vrc_head_lead.get()
-            steamvr = self.vrc_floor_clip_steamvr.get()
-            if show:
-                fc_row.grid()
-                fc_lbl.grid()
-                if steamvr:
-                    self._fc_cal_btn.grid()
-                    fc_cal_lbl.grid()
-                else:
-                    self._fc_cal_btn.grid_remove()
-                    fc_cal_lbl.grid_remove()
-            else:
-                fc_row.grid_remove()
-                fc_lbl.grid_remove()
-                self._fc_cal_btn.grid_remove()
-                fc_cal_lbl.grid_remove()
+            f.apply_mode(self.ui_mode.get() if hasattr(self, "ui_mode") else "advanced")
 
         self.vrc_head_lead.trace_add("write", _sync_fc_mode)
         self.vrc_floor_clip_steamvr.trace_add("write", _sync_fc_mode)
-        _sync_fc_mode()
 
         f.section("Calibration")
         self.calib_forgiving = tk.BooleanVar(value=False)
         f.check(
             "Forgiving calibration", self.calib_forgiving,
             tip="Turn on if calibration keeps restarting in dim light or with a weak camera. Allows more movement while holding the pose and captures for longer.",
+            level="basic",
         )
 
         f.section("Zero-latency upsampling")
@@ -764,52 +789,63 @@ class TabsMixin:
         f.check(
             "Upsample trackers to high rate", self.vrc_upsample,
             tip="Smoothly upsamples camera-rate poses (e.g. 15-30 fps) to headset rate (60-240 Hz) using speed-adaptive state estimation and zero-lag projective error decay.",
+            level="basic",
         )
         self.vrc_upsample_hz = tk.IntVar(value=90)
         f.slider(
             "Upsample FPS (0 = match VRC)", self.vrc_upsample_hz, 0, 240, 5, unit="fps", fmt="{:d}",
-            tip="Target FPS when upsampling. 0 matches VRChat's incoming OSC rate (90 fps fallback). When Follow VRChat head height is also on, the higher of the two rates is used.",
+            tip="Target FPS when upsampling. 0 matches VRChat's incoming OSC rate (90 fps fallback). When Fix floor clipping is also on, the higher of the two rates is used.",
+            level="expert",
         )
         self.vrc_upsample_horizon_ms = tk.DoubleVar(value=45.0)
         f.slider(
             "Prediction horizon", self.vrc_upsample_horizon_ms, 0.0, 100.0, 5.0, unit="ms", fmt="{:.0f}",
             tip="Max time ahead of the last camera frame that velocity projects. Smoothly coasts to a stop if a frame is late.",
+            level="expert",
         )
         self.vrc_upsample_cutoff = tk.DoubleVar(value=2.0)
         f.slider(
             "Stationary smoothing", self.vrc_upsample_cutoff, 0.5, 8.0, 0.25, unit="Hz", fmt="{:.2f}",
             tip="Cutoff frequency when standing still. Lower = steadier still limbs; higher = faster micro-movement response.",
+            level="expert",
         )
         self.vrc_upsample_slope = tk.DoubleVar(value=2.5)
         f.slider(
             "Motion responsiveness", self.vrc_upsample_slope, 0.5, 6.0, 0.25, fmt="{:.2f}",
             tip="How fast smoothing opens up during kicks and dances so rapid motion stays lag-free.",
+            level="expert",
         )
         self.vrc_upsample_blend_hz = tk.DoubleVar(value=10.0)
         f.slider(
             "Frame blend speed", self.vrc_upsample_blend_hz, 3.0, 24.0, 0.5, unit="Hz", fmt="{:.1f}",
             tip="How fast frame-to-frame corrections decay into the predicted path. Lower = silkier; higher = snappier.",
+            level="expert",
         )
         self.vrc_upsample_deadzone = tk.DoubleVar(value=0.06)
         f.slider(
             "Stillness deadzone", self.vrc_upsample_deadzone, 0.0, 0.20, 0.01, unit="m/s", fmt="{:.2f}",
             tip="Speed below which velocity projection is suppressed so camera jitter is never projected while standing still.",
+            level="expert",
         )
 
         self._upsample_cal_btn = f.button(
             "Auto-calibrate upsampling (10 s)", self._toggle_upsample_cal, pady=SP_XS,
             tip="Measures your camera frame rate, stationary noise floor, and movement speed over 10 seconds, then tunes the upsampling sliders automatically.",
+            level="basic",
         )
         self._upsample_status_var = tk.StringVar(value="Sender: idle")
-        tk.Label(
+        up_status_lbl = tk.Label(
             parent, textvariable=self._upsample_status_var,
             bg=SURFACE, fg=MUTED, font=FONT_CAPTION, anchor="w", justify="left", wraplength=320,
-        ).grid(row=f.row, column=0, sticky="ew", padx=PAD, pady=(0, SP_XS))
+        )
+        up_status_lbl.grid(row=f.row, column=0, sticky="ew", padx=PAD, pady=(0, SP_XS))
         f.row += 1
+        f.register("basic", [up_status_lbl])
 
         f.section("Diagnostics")
         self.vrc_log_trackers = tk.BooleanVar(value=False)
         f.check(
             "Log sent tracker positions", self.vrc_log_trackers,
             tip="Prints the tracker positions sent to VRChat to the Console once a second. Also on at startup with --log-trackers.",
+            level="expert",
         )
