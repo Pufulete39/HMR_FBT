@@ -82,25 +82,30 @@ class _AdaptiveKalman:
 
     def __init__(self, q_still: float = 2e-4, q_move: float = 0.8, r_meas: float = 2e-3, angles: bool = False):
         self.q_still, self.q_move, self.r_meas, self.angles = q_still, q_move, r_meas, angles
-        self.x = self.v = self.p00 = self.p01 = self.p11 = self.t = None
+        self.x = self.v = self.p00 = self.p01 = self.p11 = self.t = self.innov_ema = None
 
     def __call__(self, z: np.ndarray, t: float) -> np.ndarray:
         z64 = z.astype(np.float64)
         if self.x is None:
             self.x, self.v = z64.copy(), np.zeros_like(z64)
             self.p00, self.p01, self.p11 = np.ones_like(z64) * 0.01, np.zeros_like(z64), np.ones_like(z64) * 0.1
+            self.innov_ema = np.zeros_like(z64)
             self.t = t
             return z
         dt = min(t - self.t, 0.25) if (self.t is not None and t > self.t) else (1.0 / 30.0)
         self.t = t
         x_p = self.x + self.v * dt
-        innov = _wrap(z64 - x_p) if self.angles else (z64 - x_p)
-        thresh = 0.015 if self.angles else 0.020
-        motion = np.clip((np.abs(innov) - thresh) / 0.05, 0.0, 1.0)
+        raw_innov = _wrap(z64 - x_p) if self.angles else (z64 - x_p)
+        # Smooth innovation to distinguish consistent real motion from oscillating foreshortening jitter
+        self.innov_ema = 0.55 * raw_innov + 0.45 * self.innov_ema
+        thresh = 0.022 if self.angles else 0.015
+        motion = np.clip((np.abs(self.innov_ema) - thresh) / 0.045, 0.0, 1.0)
         # Dampen predicted velocity when near rest so single-frame noise spikes cannot ring/overshoot
-        v_p = self.v * (0.60 + 0.40 * motion)
+        v_p = self.v * (0.70 + 0.30 * motion)
         x_p = self.x + v_p * dt
-        q = self.q_still + (self.q_move - self.q_still) * (motion ** 2)
+        innov = _wrap(z64 - x_p) if self.angles else (z64 - x_p)
+        q_hi = max(self.q_move, 1.6 if self.angles else 1.2)
+        q = self.q_still + (q_hi - self.q_still) * (motion ** 2)
         p00 = self.p00 + 2 * dt * self.p01 + (dt ** 2) * self.p11 + q * (dt ** 2)
         p01 = self.p01 + dt * self.p11 + q * dt
         p11 = self.p11 + q

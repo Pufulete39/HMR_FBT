@@ -305,26 +305,62 @@ def attach_tooltip(widgets: tk.Widget | tuple[tk.Widget, ...], text: str | None)
         Tooltip(w, text)
 
 
+_LEVEL_RANK = {"basic": 0, "advanced": 1, "expert": 2}
+
+
 class TabForm:
-    """Auto-incrementing grid helper for clean, consistent form rows."""
+    """Auto-incrementing grid helper for clean, consistent form rows with Basic/Advanced/Expert filtering."""
 
     def __init__(self, parent: tk.Frame):
         self.parent = parent
         self.row = 0
+        self._sections: list[tuple[list[tk.Widget], list[list]]] = []
+        self._cur_items: list[list] = []
+
+    def _add_item(self, level: str, widgets: list[tk.Widget], when=None) -> None:
+        item = [level, widgets, when]
+        if self._sections:
+            self._sections[-1][1].append(item)
+        else:
+            self._cur_items.append(item)
+
+    def register(self, level: str, widgets: list[tk.Widget], when=None) -> None:
+        """Register custom-gridded widgets under the current section and visibility level."""
+        self._add_item(level, widgets, when)
+
+    def apply_mode(self, mode: str) -> None:
+        """Show/hide sections and controls according to 'basic', 'advanced', or 'expert'."""
+        rank = _LEVEL_RANK.get(mode, 1)
+        for item in self._cur_items:
+            lvl, widgets, when = item
+            vis = _LEVEL_RANK.get(lvl, 0) <= rank and (bool(when()) if when else True)
+            for w in widgets:
+                w.grid() if vis else w.grid_remove()
+        for hdr_widgets, items in self._sections:
+            any_vis = False
+            for lvl, widgets, when in items:
+                vis = _LEVEL_RANK.get(lvl, 0) <= rank and (bool(when()) if when else True)
+                any_vis = any_vis or vis
+                for w in widgets:
+                    w.grid() if vis else w.grid_remove()
+            for hw in hdr_widgets:
+                hw.grid() if any_vis else hw.grid_remove()
 
     def section(self, title: str) -> None:
         pad_top = SP_MD if self.row == 0 else SP_XL
-        tk.Label(
+        lbl = tk.Label(
             self.parent, text=title, bg=SURFACE, fg=MUTED,
             font=FONT_BODY_BOLD, anchor="w",
-        ).grid(row=self.row, column=0, sticky="w", padx=PAD, pady=(pad_top, SP_XS))
-        self.row += 1
-        tk.Frame(self.parent, bg=BORDER, height=1).grid(
-            row=self.row, column=0, sticky="ew", padx=PAD, pady=(0, SP_SM)
         )
+        lbl.grid(row=self.row, column=0, sticky="w", padx=PAD, pady=(pad_top, SP_XS))
         self.row += 1
+        sep = tk.Frame(self.parent, bg=BORDER, height=1)
+        sep.grid(row=self.row, column=0, sticky="ew", padx=PAD, pady=(0, SP_SM))
+        self.row += 1
+        self._sections.append(([lbl, sep], []))
 
-    def combo(self, label: str, var: tk.Variable, values: list, tip: str | None = None) -> ttk.Combobox:
+    def combo(self, label: str, var: tk.Variable, values: list, tip: str | None = None,
+              level: str = "basic") -> ttk.Combobox:
         lbl = tk.Label(
             self.parent, text=label, bg=SURFACE, fg=TEXT,
             font=FONT_BODY, anchor="w",
@@ -338,10 +374,11 @@ class TabForm:
         cb.grid(row=self.row, column=0, sticky="ew", padx=PAD, pady=(0, SP_XS))
         self.row += 1
         attach_tooltip((lbl, cb), tip)
+        self._add_item(level, [lbl, cb])
         return cb
 
     def spinbox(self, label: str, var: tk.Variable, from_: float, to: float,
-                increment: float, tip: str | None = None) -> None:
+                increment: float, tip: str | None = None, level: str = "basic") -> None:
         lbl = tk.Label(
             self.parent, text=label, bg=SURFACE, fg=TEXT,
             font=FONT_BODY, anchor="w",
@@ -356,8 +393,10 @@ class TabForm:
         _bind_number_commit(sp, optional=False)
         self.row += 1
         attach_tooltip((lbl, sp), tip)
+        self._add_item(level, [lbl, sp])
 
-    def entry(self, label: str, var: tk.StringVar, tip: str | None = None, number: bool = False) -> None:
+    def entry(self, label: str, var: tk.StringVar, tip: str | None = None,
+              number: bool = False, level: str = "basic") -> None:
         """A text field; with number, an optional number that turns its border red when it is not one."""
         lbl = tk.Label(
             self.parent, text=label, bg=SURFACE, fg=TEXT,
@@ -374,9 +413,11 @@ class TabForm:
             _bind_number_commit(ent, optional=True, on_bad=lambda bad: ent.configure(highlightbackground=RED if bad else BORDER))
         self.row += 1
         attach_tooltip((lbl, ent), tip)
+        self._add_item(level, [lbl, ent])
 
     def slider(self, label: str, var: tk.Variable, from_: float, to: float,
-               resolution: float, unit: str = "", fmt: str = "{:.2f}", tip: str | None = None) -> None:
+               resolution: float, unit: str = "", fmt: str = "{:.2f}",
+               tip: str | None = None, level: str = "basic") -> None:
         hdr = tk.Frame(self.parent, bg=SURFACE)
         hdr.grid(row=self.row, column=0, sticky="ew", padx=PAD, pady=(SP_SM, 0))
         hdr.columnconfigure(0, weight=1)
@@ -401,8 +442,10 @@ class TabForm:
         sc.grid(row=self.row, column=0, sticky="ew", padx=PAD, pady=(SP_XS, SP_SM))
         self.row += 1
         attach_tooltip((hdr, lbl, val_lbl, sc), tip)
+        self._add_item(level, [hdr, sc])
 
-    def switch(self, label: str, left: str, right: str, var: tk.BooleanVar, tip: str) -> tk.Frame:
+    def switch(self, label: str, left: str, right: str, var: tk.BooleanVar,
+               tip: str, level: str = "basic", when=None) -> tk.Frame:
         """Two named choices, left for off and right for on. Returns the control row."""
         self.parent.columnconfigure(0, weight=1)
         row = tk.Frame(self.parent, bg=SURFACE)
@@ -420,18 +463,24 @@ class TabForm:
         right_label.pack(side="left")
         right_label.bind("<Button-1>", lambda _e: var.set(True))
         attach_tooltip((text, left_label, sw, right_label), tip)
+        self._add_item(level, [row, text], when=when)
         return row
 
-    def check(self, text: str, var: tk.BooleanVar, tip: str | None = None) -> None:
+    def check(self, text: str, var: tk.BooleanVar, tip: str | None = None,
+              level: str = "basic", when=None) -> tk.Checkbutton:
         chk = make_check(self.parent, text, var)
         chk.grid(row=self.row, column=0, sticky="w", padx=SP_SM, pady=SP_XS)
         self.row += 1
         attach_tooltip(chk, tip)
+        self._add_item(level, [chk], when=when)
+        return chk
 
     def button(self, text: str, command, fg: str = TEXT, bg: str = INPUT_BG,
-               pady: int = SP_SM, tip: str | None = None) -> tk.Button:
+               pady: int = SP_SM, tip: str | None = None, level: str = "basic",
+               when=None) -> tk.Button:
         btn = make_button(self.parent, text, command, fg=fg, bg=bg, pady=pady)
         btn.grid(row=self.row, column=0, sticky="ew", padx=PAD, pady=SP_XS)
         self.row += 1
         attach_tooltip(btn, tip)
+        self._add_item(level, [btn], when=when)
         return btn
