@@ -70,6 +70,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         self._pipeline_lock = threading.Lock()
         self._reload_after_id = None
         self._focal_after_id = None
+        self._head_rot_after_id = None
         self._depth_log = os.environ.get("HMRFBT_DEPTH_LOG") == "1"
         self._depth_log_time = 0.0
         self._reloading_models = False
@@ -629,6 +630,9 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
             self._camera_dirty.set()
 
     def _start_calibration(self, mode: str = "stand") -> None:
+        if self.steamvr_output.get():
+            self._calib_say("Floor clip calibration is only used for VRChat OSC output", "error")
+            return
         if self.process is None:
             self._calib_say("Start tracking first, then calibrate", "error")
             return
@@ -662,6 +666,9 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
         if self._bl_cal is not None:
             self._cancel_bl_cal()
             return
+        if self.steamvr_output.get():
+            self._calib_say("Floor clip calibration is only used for VRChat OSC output", "error")
+            return
         if self.process is None:
             self._bl_cal_status_var.set("Start tracking first, then calibrate")
             self._calib_say("Start tracking first, then calibrate bone lock", "error")
@@ -692,6 +699,9 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
     def _toggle_fc_cal(self) -> None:
         if self._fc_cal is not None:
             self._cancel_fc_cal()
+            return
+        if self.steamvr_output.get():
+            self._calib_say("Floor clip calibration is only used for VRChat OSC output", "error")
             return
         if self.process is None:
             self._fc_cal_status_var.set("Start tracking first, then calibrate")
@@ -725,6 +735,9 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
     def _toggle_upsample_cal(self) -> None:
         if self._upsample_cal is not None:
             self._cancel_upsample_cal()
+            return
+        if self.steamvr_output.get():
+            self._calib_say("Floor clip calibration is only used for VRChat OSC output", "error")
             return
         if self.process is None:
             self._upsample_status_var.set("Start tracking first, then auto-calibrate")
@@ -1131,7 +1144,17 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
 
                                     def _apply_cal(p=pitch_d, r=roll_d, d=depth_d, s=sc):
                                         self._recenter_steamvr_output(notify=False)
+                                        if self._head_rot_after_id is not None:
+                                            self.after_cancel(self._head_rot_after_id)
+                                            self._head_rot_after_id = None
                                         self.vrc_head_rot.set(True)
+                                        self._head_rot_after_id = self.after(
+                                            350,
+                                            lambda: (
+                                                setattr(self, "_head_rot_after_id", None),
+                                                self.vrc_head_rot.set(False),
+                                            ),
+                                        )
                                         self.vrc_pitch.set(p)
                                         self.vrc_roll.set(r)
                                         self.vrc_off_z.set(d)
@@ -1198,7 +1221,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                             bone_lock.reset()
                         if rt.vrc_foot_lock:
                             trackers = foot_lock(trackers, now_ts)
-                        if rt.vrc_head_lead:
+                        if rt.vrc_head_lead and not rt.steamvr_output:
                             if upright_box[0] is None:
                                 listener = UprightListener(notify_event=sender_wake)
                                 if listener.error:
@@ -1370,10 +1393,11 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                 next_tick = time.perf_counter()
                 continue
 
+            use_floor_clip = rt.vrc_head_lead and not rt.steamvr_output
             listener = upright_box[0]
-            u_latest = listener.latest() if (rt.vrc_head_lead and listener is not None) else None
-            vrc_rate = listener.rate_hz() if (rt.vrc_head_lead and listener is not None) else None
-            hmd_pos = hmd_reader.read_hmd_pos() if (rt.vrc_head_lead and rt.vrc_floor_clip_steamvr) else None
+            u_latest = listener.latest() if (use_floor_clip and listener is not None) else None
+            vrc_rate = listener.rate_hz() if (use_floor_clip and listener is not None) else None
+            hmd_pos = hmd_reader.read_hmd_pos() if (use_floor_clip and rt.vrc_floor_clip_steamvr) else None
             hmd_y = hmd_pos[1] if hmd_pos is not None else None
             u_seq = listener.seq if listener is not None else 0
             new_u = u_seq != last_u_seq
@@ -1397,7 +1421,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                 if out_trackers is None:
                     out_trackers = meas_trackers
                 mode_label = f"Upsampling {target_hz:.0f} Hz"
-            elif rt.vrc_head_lead and (vrc_rate is not None or hmd_y is not None):
+            elif use_floor_clip and (vrc_rate is not None or hmd_y is not None):
                 target_hz = vrc_rate if vrc_rate is not None else 90.0
                 out_trackers = meas_trackers
                 fc_tag = "SteamVR" if (rt.vrc_floor_clip_steamvr and hmd_y is not None) else "VRC"
@@ -1413,7 +1437,7 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
                 mode_label = "Camera rate"
 
             last_u_seq = u_seq
-            if rt.vrc_head_lead:
+            if use_floor_clip:
                 with head_lead_lock:
                     if rt.vrc_floor_clip_steamvr:
                         out_trackers = floor_clip.apply(out_trackers, hmd_y, u_latest)

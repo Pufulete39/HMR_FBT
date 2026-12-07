@@ -467,12 +467,13 @@ class TabForm:
         return row
 
     def check(self, text: str, var: tk.BooleanVar, tip: str | None = None,
-              level: str = "basic") -> None:
+              level: str = "basic", when=None) -> tk.Checkbutton:
         chk = make_check(self.parent, text, var)
         chk.grid(row=self.row, column=0, sticky="w", padx=SP_SM, pady=SP_XS)
         self.row += 1
         attach_tooltip(chk, tip)
-        self._add_item(level, [chk])
+        self._add_item(level, [chk], when=when)
+        return chk
 
     def button(self, text: str, command, fg: str = TEXT, bg: str = INPUT_BG,
                pady: int = SP_SM, tip: str | None = None, level: str = "basic",

@@ -755,16 +755,17 @@ class TabsMixin:
         f.register("basic", [bl_cal_lbl])
         self.vrc_head_lead = tk.BooleanVar(value=True)
         f.check(
-            "Fix floor clipping", self.vrc_head_lead,
-            tip="Prevents feet from sinking below the floor and eliminates crouch/stand-up lag using SteamVR HMD height + SlimeVR-style floor clamping (or Legacy VRChat OSC mode).",
+            "Fix floor clipping (OSC only)", self.vrc_head_lead,
+            tip="Prevents feet from sinking below the floor and eliminates crouch/stand-up lag using SteamVR HMD height + SlimeVR-style floor clamping (or Legacy VRChat OSC mode). Only used when Output destination is VRChat OSC.",
             level="basic",
+            when=lambda: not self.steamvr_output.get(),
         )
         self.vrc_floor_clip_steamvr = tk.BooleanVar(value=True)
         f.switch(
             "Floor clipping mode", "Legacy", "SteamVR", self.vrc_floor_clip_steamvr,
             tip="SteamVR (default): anchors to real SteamVR HMD height (0 ms latency) + clamps feet to floor, falling back to VRChat OSC if SteamVR is closed. Legacy: uses VRChat OSC Upright only.",
             level="basic",
-            when=lambda: self.vrc_head_lead.get(),
+            when=lambda: not self.steamvr_output.get() and self.vrc_head_lead.get(),
         )
 
         self.vrc_fc_cal_active = tk.BooleanVar(value=False)
@@ -777,7 +778,7 @@ class TabsMixin:
             "Calibrate floor clip (10 s squats)", self._toggle_fc_cal, pady=SP_XS,
             tip="Optional 10 s calibration: stand straight (2 s), then squat up and down at various speeds (8 s). Off by default; automatically used once calibrated.",
             level="basic",
-            when=lambda: self.vrc_head_lead.get() and self.vrc_floor_clip_steamvr.get(),
+            when=lambda: not self.steamvr_output.get() and self.vrc_head_lead.get() and self.vrc_floor_clip_steamvr.get(),
         )
         self._fc_cal_status_var = tk.StringVar(value="Floor clip cal: default (not calibrated)")
         fc_cal_lbl = tk.Label(
@@ -786,11 +787,12 @@ class TabsMixin:
         )
         fc_cal_lbl.grid(row=f.row, column=0, sticky="ew", padx=PAD, pady=(0, SP_XS))
         f.row += 1
-        f.register("basic", [fc_cal_lbl], when=lambda: self.vrc_head_lead.get() and self.vrc_floor_clip_steamvr.get())
+        f.register("basic", [fc_cal_lbl], when=lambda: not self.steamvr_output.get() and self.vrc_head_lead.get() and self.vrc_floor_clip_steamvr.get())
 
         def _sync_fc_mode(*_):
             f.apply_mode(self.ui_mode.get() if hasattr(self, "ui_mode") else "advanced")
 
+        self.steamvr_output.trace_add("write", _sync_fc_mode)
         self.vrc_head_lead.trace_add("write", _sync_fc_mode)
         self.vrc_floor_clip_steamvr.trace_add("write", _sync_fc_mode)
 
