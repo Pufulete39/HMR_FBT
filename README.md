@@ -18,11 +18,6 @@ Roadmap
   </thead>
   <tbody>
     <tr>
-      <td><b>General GPU support with DirectML</b></td>
-      <td align="center"><code>Medium</code></td>
-      <td>🟢 Done</td>
-    </tr>
-    <tr>
       <td><b>AMD NPU support</b></td>
       <td align="center"><code>High</code></td>
       <td>❌ PITA to install</td>
@@ -37,25 +32,25 @@ Roadmap
       <td align="center"><code>Medium</code></td>
       <td>🟡 Stalled</td>
     </tr>
-    <tr>
-      <td><b>Resolve jitter</b></td>
-      <td align="center"><code>Low</code></td>
-      <td>🟢 Good enough</td>
+        <tr>
+      <td><b>Train ML model to refine raw instantHMR</b></td>
+      <td align="center"><code>Medium</code></td>
+      <td>🟡 Stalled</td>
     </tr>
     <tr>
-      <td><b>Better GUI</b></td>
-      <td align="center"><code>Low</code></td>
+      <td><b>Interpolation/Upsampling</b></td>
+      <td align="center"><code>Medium</code></td>
       <td>🟢 Done</td>
+    </tr>
+    <tr>
+      <td><b>Fix floor clipping</b></td>
+      <td align="center"><code>Low</code></td>
+      <td>🟢 Done on windows (with the spoofed trackers)</td>
     </tr>
     <tr>
       <td><b>Spoof as hardware trackers</b></td>
       <td align="center"><code>Medium</code></td>
       <td>🟢 Windows only + needs camera focal length</td>
-    </tr>
-    <tr>
-      <td><b>Train ML model to refine raw instantHMR</b></td>
-      <td align="center"><code>Medium</code></td>
-      <td>🟡 Stalled</td>
     </tr>
   </tbody>
 </table>
