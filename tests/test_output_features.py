@@ -254,6 +254,57 @@ class OutputCompatibilityTests(unittest.TestCase):
               self.assertRaisesRegex(RuntimeError, "SteamVR is not running")):
             SteamVRStreamer()
 
+    def test_steamvr_ignores_osc_pixel_deadzone(self):
+        streamer = RecordingFull()
+        t1 = self.trackers()
+        t1["hips"] = np.array([0.0, 0.0, 2.0], np.float32)
+        streamer.send(t1, deadzone_px=8.0, focal_px=1000.0)
+        p1 = next(p for p in reversed(streamer.full) if p[2] == POSE and p[3] == 1)
+
+        t2 = self.trackers()
+        t2["hips"] = np.array([0.005, 0.0, 2.0], np.float32)  # 5 mm < 16 mm deadzone at 8 px
+        streamer.send(t2, deadzone_px=8.0, focal_px=1000.0)
+        p2 = next(p for p in reversed(streamer.full) if p[2] == POSE and p[3] == 1)
+        self.assertAlmostEqual(p2[5] - p1[5], 0.005, places=5)
+        streamer.close()
+
+    def test_only_floor_clip_calibration_is_gated_for_steamvr(self):
+        from types import SimpleNamespace
+        from hmr_fbt.app import App
+
+        class _Var:
+            def __init__(self, val):
+                self._val = val
+            def get(self):
+                return self._val
+            def set(self, val):
+                self._val = val
+
+        def _dummy():
+            msgs = []
+            obj = SimpleNamespace(
+                steamvr_output=_Var(True),
+                process=None,
+                _bl_cal=None,
+                _fc_cal=None,
+                _upsample_cal=None,
+                _bl_cal_status_var=_Var(""),
+                _fc_cal_status_var=_Var(""),
+                _upsample_status_var=_Var(""),
+                _calib_say=lambda msg, level="info": msgs.append((msg, level)),
+            )
+            return obj, msgs
+
+        for method in (App._start_calibration, App._toggle_bl_cal, App._toggle_upsample_cal):
+            obj, msgs = _dummy()
+            method(obj)
+            self.assertTrue(msgs, f"{method.__name__} produced no status message")
+            self.assertIn("Start tracking first", msgs[-1][0])
+
+        obj, msgs = _dummy()
+        App._toggle_fc_cal(obj)
+        self.assertIn("only used for VRChat OSC", msgs[-1][0])
+
 
 if __name__ == "__main__":
     unittest.main()

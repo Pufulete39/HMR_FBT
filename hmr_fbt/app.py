@@ -630,9 +630,6 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
             self._camera_dirty.set()
 
     def _start_calibration(self, mode: str = "stand") -> None:
-        if self.steamvr_output.get():
-            self._calib_say("Floor clip calibration is only used for VRChat OSC output", "error")
-            return
         if self.process is None:
             self._calib_say("Start tracking first, then calibrate", "error")
             return
@@ -665,9 +662,6 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
     def _toggle_bl_cal(self) -> None:
         if self._bl_cal is not None:
             self._cancel_bl_cal()
-            return
-        if self.steamvr_output.get():
-            self._calib_say("Floor clip calibration is only used for VRChat OSC output", "error")
             return
         if self.process is None:
             self._bl_cal_status_var.set("Start tracking first, then calibrate")
@@ -735,9 +729,6 @@ class App(TabsMixin, ViewportMixin, tk.Tk):
     def _toggle_upsample_cal(self) -> None:
         if self._upsample_cal is not None:
             self._cancel_upsample_cal()
-            return
-        if self.steamvr_output.get():
-            self._calib_say("Floor clip calibration is only used for VRChat OSC output", "error")
             return
         if self.process is None:
             self._upsample_status_var.set("Start tracking first, then auto-calibrate")

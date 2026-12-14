@@ -98,8 +98,9 @@ class _AdaptiveKalman:
         raw_innov = _wrap(z64 - x_p) if self.angles else (z64 - x_p)
         # Smooth innovation to distinguish consistent real motion from oscillating foreshortening jitter
         self.innov_ema = 0.55 * raw_innov + 0.45 * self.innov_ema
-        thresh = 0.022 if self.angles else 0.015
-        motion = np.clip((np.abs(self.innov_ema) - thresh) / 0.045, 0.0, 1.0)
+        thresh = 0.022 if self.angles else 0.005
+        ramp = 0.045 if self.angles else 0.025
+        motion = np.clip((np.abs(self.innov_ema) - thresh) / ramp, 0.0, 1.0)
         # Dampen predicted velocity when near rest so single-frame noise spikes cannot ring/overshoot
         v_p = self.v * (0.70 + 0.30 * motion)
         x_p = self.x + v_p * dt
@@ -119,7 +120,7 @@ class _AdaptiveKalman:
 def _kalman_params(strength: float | None, is_trans: bool = False) -> tuple[float, float, float]:
     s = 0.10 if strength is None else max(0.0, min(1.0, float(strength)))
     if is_trans:
-        return 1e-5 * (0.2 ** s), 0.4, 5e-4 * (1.0 + 4.0 * s)
+        return 3e-5 * (0.2 ** s), 0.4, 5e-4 * (1.0 + 4.0 * s)
     return 2e-4 * (0.15 ** s), 0.8, 2e-3 * (0.8 + 2.0 * s)
 
 

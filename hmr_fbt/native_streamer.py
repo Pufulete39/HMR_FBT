@@ -125,6 +125,7 @@ class SteamVRStreamer(VRChatOSCStreamer):
         options.pop("log", False)
         options["head"] = "head" in trackers  # the head pose locates the camera on recenter; the HMD still drives head tracking
         options["head_rot"] = False
+        options["deadzone_px"] = 0.0  # SteamVR hardware trackers stream raw continuous poses without OSC pixel deadzone
         poses: dict[str, dict[str, list[float]]] = {}
         for address, values in self.build_packets(trackers, **options):
             *_, tracker_id, component = address.split("/")
